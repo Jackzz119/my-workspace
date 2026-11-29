@@ -1,11 +1,13 @@
 # 规矩的出处与取舍
 
 > 什么时候读：用户问某条规矩的依据，或要更新本技能时。执行任务时不用读。
-> 最近一次核对：2026-11-24。标★的是对照实验，其余是官方文档、厂商自述或一线经验。数值只说明方向，不当阈值用。
+> 最近一次核对：2026-11-28。标★的是对照实验，其余是官方文档、厂商自述或一线经验。数值只说明方向，不当阈值用。
 
 ## 用户定的（改要先问用户）
 
 用户 2026-11-24：一个主会话唯一对接、唯一出报告；要看得见的分工用名下子会话，不用顶层会话、不用子代理代替；方案定了才派；重要的开发和测试各用干净会话；验证了才收尾；收尾归主会话，用户一次归档；用户和子会话的交互主会话要知道；模型用户不指定时由主会话定；任何会话撞额度都要能接着做。这套是「最普遍任务」的做法，另备几套供试。
+
+用户 2026-11-28：「分配任务」「派 sideagent」就是开名下子会话；大部分任务由主会话分派给子会话或子代理，一个 agent 一块 scope；用户没规定协同方式、模型、effort 时由主会话定；做完由彼此或专门的验证 agent 验；子会话负责它那块直到收尾，自己合入、写好文档、待定的事做完或进任务清单，主会话监督；总报告一份，子会话的结果收进同一个 artifact（跳转或展开），子会话不出报告。这一条把 11-24 的「收尾归主会话」改成了子会话自己收尾。
 
 ## 规矩 → 出处
 
@@ -31,6 +33,12 @@
 | 桌面端会话、消息、额度、归档、自动模式的限制 | <https://code.claude.com/docs/en/desktop>、<https://code.claude.com/docs/en/cross-session-messaging>、<https://code.claude.com/docs/en/agents>、<https://code.claude.com/docs/en/errors>、<https://code.claude.com/docs/en/permission-modes>、<https://code.claude.com/docs/en/claude-projects> | 见 host-claude-desktop.md |
 | 先访谈写规格再开新会话做；要证据；写的人不评审；两次纠不对就换 | <https://code.claude.com/docs/en/best-practices> | 默认流程的骨架 |
 | 同时 3–5 个会话 | <https://code.claude.com/docs/en/agent-teams>、<https://openai.com/index/open-source-codex-orchestration-symphony/> | 人能照看的上限 |
+| 一个 agent 一块 scope，按上下文边界切，写单线程、读可并行 | <https://claude.com/blog/building-multi-agent-systems-when-and-how-to-use-them>、<https://cognition.com/blog/dont-build-multi-agents> | 拆的理由是并行、隔离嘈杂输出、独立视角、限权；同一批文件同一时刻只一个写者 |
+| 子会话自己收尾、主会话当校验关口 | ★ <https://research.google/blog/towards-a-science-of-scaling-agent-systems-when-and-why-agent-systems-work/>、<https://code.claude.com/docs/en/agent-teams>、<https://microsoft.github.io/autogen/stable/user-guide/agentchat-user-guide/magentic-one.html> | 没有中心校验时错误放大更多；成员和主管都会提前收工；主管记账本、核真实状态、不下场干活 |
+| 子会话不出报告，详情落盘、交回传路径 | <https://openai.github.io/openai-agents-python/multi_agent/>、<https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents> | agents-as-tools：主管掌握最终答复；结构化回执加文件，避免汇总成「摘要的摘要」 |
+| 收尾清单与关停成员 | <https://www.anthropic.com/engineering/effective-harnesses-for-long-running-agents>、<https://code.claude.com/docs/en/costs> | 常见失败是留坏环境、提前宣布完成；不关停的成员一直耗 token |
+| LLM 评审只作补充 | ★ <https://arxiv.org/abs/2306.05685>、★ <https://arxiv.org/abs/2404.13076> | 和人的一致率高但有位置、冗长、偏爱自己等偏差；确定性检查优先 |
+| 任务不可分时多开会话会卡在同一处 | <https://www.anthropic.com/engineering/building-c-compiler> | 靠认领与锁分活；不可分时全员撞同一个 bug、互相覆盖 |
 | Codex 四种子会话与限制 | <https://learn.chatgpt.com/docs/agent-configuration/subagents>、<https://learn.chatgpt.com/docs/build-skills>、openai/codex 源码 | 见 host-codex.md |
 
 ## 来源打架时怎么取的
@@ -40,6 +48,8 @@
 - 集成「不要单一关口」和「要第三方合并」：前者说的是几百个工人，这里 2–4 个，串行由主会话合。
 - 循环上限 5 轮与 3 轮：取 3。
 - 「用子代理保护上下文」：官方最佳实践已不把它当理由；本技能用子代理只为并行和不打扰用户，用子会话是因为用户要看得见、要干净上下文和独立验证。
+- 用户 11-28 的「一个 agent 一块 scope」和上一条不矛盾：取它说的分工（每块一个负责人、做到收尾），scope 按上下文边界划、不按工种接力；拆的理由仍是并行、看得见、独立验证，不为省上下文硬拆一条线的活。
+- 11-24 的「收尾归主会话」和 11-28 的「子会话自己收尾」：取 11-28（用户新口径）。主会话仍是校验关口：放行、核 PR 状态、跑 closeout-check、在集成分支上抽验。
 
 ## 自己实测的（2026-11-24，Claude 桌面端，一个开发加一个测试子会话跑了三轮）
 
@@ -50,6 +60,12 @@
 - 开发自测 44 项全过，独立测试第 1 轮就翻出一个会误删改动的毛病；第 2 轮过但报出一处新引入的，第 3 轮补。
 - 测试会话只看到了开发交回的文件名，没打开（它的开场目录里列得到）。
 - 子会话 worktree 里会话开场钩子会改账本文件，不还原归档时会留下 worktree。
+
+## 自己实测的（2026-11-28，Claude 桌面端，两个开发子会话做完各自合入，主会话汇总）
+
+- 两个子会话同一轮各要往决定清单编号；一个先占了号，另一个把号留给父会话编。之后改成主会话事先分好号写进说明。
+- 子会话各出一页报告、主会话的总报告只带链接，用户反映看比稿理由要来回点；改成子会话只交回文件、总报告一页收齐。
+- 子会话按当时的说明自己测完就合了，没有经过独立验证；之后的说明写明「开 PR 后停在合并前」。
 
 ## 没找到依据的
 
