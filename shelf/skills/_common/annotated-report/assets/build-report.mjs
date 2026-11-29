@@ -21,7 +21,8 @@
 //   [[anchor]] at the start of a list item makes it an item of its own, with that anchor.
 //   ![caption](path) alone on a line embeds that image in the page (a local file, relative to the source, becomes a
 //     data URI; images on consecutive lines sit side by side); its anchor is 4.1-f2.
-//   inline: `code`, **bold**, [label](href); a repo path links under --repo-url, otherwise it shows as code.
+//   inline: `code`, **bold**, [label](href); a repo path links under --repo-url, otherwise it shows as code; an href
+//     starting with ./ is a file published with the page (the artifact's own files) and links as it is.
 //
 // Template placeholders: {title} {source} {date} {toc} {lead} {body}.
 import fs from 'node:fs';
@@ -100,6 +101,8 @@ export function renderReport(source, { repoUrl = '', baseDir = process.cwd() } =
         const link = (label, href) => {
             const outside = /^[a-z][\w+.-]*:/i.test(href);
             if (href.startsWith('#')) return `<a href="${esc(href)}">${label}</a>`;
+            // ./path: a file published with this page (the same artifact's files, e.g. a clickable draft)
+            if (href.startsWith('./')) return `<a href="${esc(href)}" target="_blank" rel="noopener">${label}</a>`;
             if (outside || base) {
                 const url = outside ? href : base + href.replace(/^\.?\//, '');
                 return `<a href="${esc(url)}" target="_blank" rel="noopener">${label}</a>`;
