@@ -147,7 +147,7 @@ Claude 的 auto-memory（`~/.claude/projects/<项目>/memory/`：`MEMORY.md` 索
 - 自主执行，不用问：在本 worktree 自己的分支上 commit、`git push` 这条分支（推的是自己的分支，不碰共享分支）、`gh pr create --base <集成分支>`、`gh pr merge --rebase`。合并的前提是下面三条校验全过；CI 绿即可合，不必等人审。
 - 合并方式：单分支 PR 一律 rebase；只有环境分支之间同步（如 dev → staging）才用 `--merge`（用户 2026-10-17 定）。禁止 `--squash`（把一条分支上几件事压成一个提交，日后 `blame` 只剩一句概述）、`--admin`（绕过检查）、`--auto`（合并发生在没人看着的时刻）。例外：平台生成的 `agent/*` 分支按 `ai/PROJECT.md`「分支与合并硬规则」用 squash。
 - 不加 `--delete-branch`：它会在本地切 base 分支——主检出占着集成分支时报假失败（PR 其实合了），没占着时把本 worktree 骑到集成分支上。合完手动 `git push origin --delete <branch>`。
-- 禁止 `git checkout` / `git switch` 到别的分支，禁止把工作区分支 `reset` 到别处；需要知道上游进展时用 `git fetch` 拿信息。主检出（非 worktree）不切分支、不 reset、不在里面提交——那是别的会话的工作台，唯一例外是下面的快进脚本。
+- 禁止 `git checkout` / `git switch` 到别的分支，禁止把工作区分支 `reset` 到别处；需要知道上游进展时用 `git fetch` 拿信息。主检出（非 worktree）不切分支、不 reset、不在里面提交——那是别的会话的工作台，唯一例外是会话开场钩子对主检出的快进与货架同步（见下）。
 - 需要 rebase 或强制更新自己的功能分支时，只能用 `--force-with-lease`，不得强推共享分支。
 
 合并前三条校验，缺一不合（三条里「没有 CI 时怎么办」那几句是用户 2026-11-15 定的）：
@@ -156,6 +156,6 @@ Claude 的 auto-memory（`~/.claude/projects/<项目>/memory/`：`MEMORY.md` 索
 2. **不落后集成分支**：落后就先 `git rebase origin/<集成分支>`、`--force-with-lease` 推，再等新 head 的 CI（文本不冲突 ≠ 能编译）。这一条有没有 CI 都要查。
 3. **集成分支自己是绿的**：它最新提交带 CI 状态且是红的，先查清修好再合（那是目标分支的问题，改动叠上去只会掩盖它）；没有 CI 状态就不查。
 
-合完：核对 `state=MERGED`；看一眼 `git worktree list`，自己那行不该变成集成分支；再跑 `bash ai/scripts/sync-main-checkout.sh` 把主检出快进到最新（用户 2026-11-15 定）。桌面版的 worktree 会话从主检出读技能、设置与钩子（CLI 只在 worktree 没有技能目录时回落到主检出），主检出落后就读到旧版。这个脚本只在主检出干净、在集成分支上、能快进时动手，否则只报告。
+合完：核对 `state=MERGED`；看一眼 `git worktree list`，自己那行不该变成集成分支。主检出不用自己快进：会话开场钩子每次开会话都先用 `ai/scripts/sync-main-checkout.sh` 把它快进到最新（用户 2026-11-15 定要快进，2026-11-30 定改由开场钩子做）。桌面版的 worktree 会话从主检出读技能、设置与钩子（CLI 只在 worktree 没有技能目录时回落到主检出），主检出落后就读到旧版。快进只在主检出在集成分支上、能快进时动手；主检出里未提交的改动全部和远端逐字节一致（开场钩子同步出来、上游已带上的）就先丢掉再快进，有一个不一致就整批不动、只报告。
 
 > 为什么：worktree 存在的意义就是「我这条线的改动不影响别人」，切分支会改动共享检出的状态、打断并行会话。合并本身不禁——集成分支只能经 PR + 校验进入，三条校验就是那道门；禁的是绕门（`--admin`）、不看着门（`--auto`）和把历史压扁（`--squash`）。

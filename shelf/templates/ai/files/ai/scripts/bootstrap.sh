@@ -8,18 +8,16 @@
 #
 # Multica 给每个 issue 新开一个 git worktree，里面只有 tracked 文件：
 # `.claude/` / `.agents/` 与根目录 `CLAUDE.md` / `AGENTS.md` 全都 gitignored，所以一开始都不存在，
-# agent 一个技能也看不见、一份协议也读不到；被 git 忽略的本地配置（.env 类）也不在。本脚本把三样东西就地生出来：
+# agent 一个技能也看不见、一份协议也读不到。本脚本把这两样就地生出来，再跑项目自己的补充步骤：
 #
 #   1. 技能：skills-link.sh --copy，把 <ai>/jaSkills/ 下的全部技能复制进 agent 自己的技能目录（Multica runtime 不跟链接）
 #        Claude 系 → .claude/skills/<name>/
 #        Codex  系 → .agents/skills/<name>/
 #   2. 协议：把 <ai>/jaAgents/MULTICA.md 复制成根目录的 CLAUDE.md（Claude 系）或 AGENTS.md（Codex 系）——这一步只在本脚本里
-#   3. 本地配置：local-config.sh --multica，按仓库根的 .worktreeinclude（没有就按 .env / .env.*）从主检出补被 git 忽略的文件，
-#      和本机 sync-worktree.sh、会话开场钩子同一口径（已有不覆盖、仓库内相对链接照建、其余复制成 600、内容不读不打印、
-#      目标没被 git 忽略就不补）；但不补会话钩子配置和 .mcp.json——Multica runtime 不挂项目的会话钩子、不拿本机令牌。
-#      之后跑 <ai>/scripts/worktree.local.sh（项目自己的补充步骤：模板植入空壳，之后归项目）
+#   3. 不从主检出复制任何东西（用户 2026-11-30 定）：.env 这类本地配置请在 Multica 平台上配；
+#      直接跑 <ai>/scripts/worktree.local.sh（项目自己的补充步骤：模板植入空壳，之后归项目），比如根 .env 在时给 app 建链接
 #
-# 落点全部 gitignored，不会混进提交（本地配置复制前逐个用 git check-ignore 验过）。真源仍只有 <ai>/jaSkills/ 与 <ai>/jaAgents/MULTICA.md 两处，要改就改真源。
+# 落点全部 gitignored，不会混进提交。真源仍只有 <ai>/jaSkills/ 与 <ai>/jaAgents/MULTICA.md 两处，要改就改真源。
 #
 # 用法：
 #   bash ai/scripts/bootstrap.sh                 # 按环境变量自动判断是 claude 还是 codex；判断不了就两边都建
@@ -55,14 +53,14 @@ while [[ $# -gt 0 ]]; do
     --agent) AGENT="${2:-}"; shift 2 ;;
     --agent=*) AGENT="${1#*=}"; shift ;;
     --force) FORCE=1; shift ;;
-    -h|--help) sed -n '2,38p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,36p' "$SCRIPTS/bootstrap.sh" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "✗ 未知参数：$1（用 --help 看用法）"; exit 2 ;;
   esac
 done
 
 [[ -d "$SRC_SKILLS" ]]   || { echo "✗ 找不到 $SRC_SKILLS —— 技能真源不在，先确认分支是否已合入"; exit 1; }
 [[ -f "$SRC_PROTOCOL" ]] || { echo "✗ 找不到 $SRC_PROTOCOL —— 协议真源不在，先确认分支是否已合入"; exit 1; }
-for m in lib/common.sh skills-link.sh local-config.sh; do
+for m in lib/common.sh skills-link.sh; do
   [[ -f "$SCRIPTS/$m" ]] || { echo "✗ 缺 $AI_DIR/scripts/$m（AI 工作流模板的货），先确认分支是否已合入"; exit 1; }
 done
 
@@ -116,9 +114,16 @@ for side in "${SIDES[@]}"; do
     codex)  write_protocol "AGENTS.md" ;;
   esac
 done
-bash "$SCRIPTS/local-config.sh" --root "$ROOT" --agent "$AGENT" --multica
+echo "= 本地配置：Multica 不从主检出复制，.env 请在平台上配"
+# 项目自己的补充步骤（模板植入一个空壳，之后归项目、不对账）；MAIN_ROOT 照旧传主检出（本目录就是主检出时为空）
+MAIN_ROOT="$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')"
+[[ -n "$MAIN_ROOT" && "$(cd "$MAIN_ROOT" 2>/dev/null && pwd -P)" == "$ROOT" ]] && MAIN_ROOT=""
+if [[ -f "$AI_DIR/scripts/worktree.local.sh" ]]; then
+  echo "项目补充步骤：$AI_DIR/scripts/worktree.local.sh"
+  MAIN_ROOT="$MAIN_ROOT" bash "$AI_DIR/scripts/worktree.local.sh"
+fi
 
-echo "✓ agent=$AGENT · 生成协议 $protocols 份$( ((appended)) && echo " · 追加在身份简报之后 $appended 份" )$( ((skipped)) && echo " · 跳过 $skipped 份（本机协议副本）" )（技能与本地配置见上）"
+echo "✓ agent=$AGENT · 生成协议 $protocols 份$( ((appended)) && echo " · 追加在身份简报之后 $appended 份" )$( ((skipped)) && echo " · 跳过 $skipped 份（本机协议副本）" )（技能见上）"
 for side in "${SIDES[@]}"; do
   case "$side" in
     claude) echo "→ 下一步：从头读一遍 ./CLAUDE.md，按其 §一 准备上下文，然后再开始干活" ;;

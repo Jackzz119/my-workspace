@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 #
 # sync-main-checkout.sh —— 把主检出快进到远端集成分支的最新提交。
-# AI 工作流模板（货架 templates/ai）的一部分，由 shelf init 装到 <ai>/scripts/。
+# AI 工作流模板（货架 templates/ai）的一部分，由 shelf 装到 <ai>/scripts/。
 #
 # 为什么需要它：桌面版 worktree 会话的技能、设置、钩子都从主检出读；命令行开的 worktree 根目录没有 .claude/skills 时
 # （它被 git 忽略）也改读主检出的技能；根目录协议副本也是从主检出复制过来的。主检出落后远端，新会话读到的就是旧版。
-# 所以每次合并进集成分支后跑一次。
+# 所以会话开场钩子每次开会话都先跑它（主检出那一遍的第一步，再对齐协议副本、shelf sync；用户 2026-11-30 定），
+# 合并 PR 的 agent 不用自己跑；想立刻快进也可以手动跑。
 #
 # 只在全部安全条件成立时动手，其余情况只报告、退出 0：
 #   - 主检出当前就在集成分支上（不切分支）
@@ -18,7 +19,8 @@
 #       还会在内容没变时改写模板提交号），几乎不会和远端逐字节一致；其余改动都和远端一致时，
 #       账本的差异当记账噪音一起丢掉（下次 shelf init / sync 会按磁盘上的文件重新记账）
 # 动手 = git fetch 集成分支 + 丢掉与远端一致的改动 + git merge --ff-only；不 reset、不 checkout、不 stash。
-# 开场钩子同步主检出时拿着同一把锁（主检出 git 目录下的 ai-shelf-sync.lock），本脚本最多等它 90 秒。
+# 和开场钩子共用一把锁（主检出 git 目录下的 ai-shelf-sync.lock）：手动跑时最多等它 90 秒；
+# 开场钩子自己调时已经拿着这把锁，传 --no-lock 不再去拿。
 # 主检出在最新时，再用它自己的 protocol-mirror.sh --sync 对齐根目录协议副本（被 git 忽略，新 worktree 按 .worktreeinclude 从这里复制）；
 # 副本被人改过就两份都不动、只报告。
 #
@@ -28,15 +30,17 @@
 #   bash ai/scripts/sync-main-checkout.sh                 # 快进主检出（条件不满足就只报告）
 #   bash ai/scripts/sync-main-checkout.sh --dry-run       # 只报告会不会快进、会丢掉哪些改动
 #   bash ai/scripts/sync-main-checkout.sh --branch dev    # 集成分支不是 origin/HEAD 时指定
+#   bash ai/scripts/sync-main-checkout.sh --no-lock       # 调用方已经拿着 ai-shelf-sync.lock（会话开场钩子用）
 set -euo pipefail
 
-DRY=0; BRANCH=""
+DRY=0; BRANCH=""; NOLOCK=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --dry-run) DRY=1; shift ;;
+    --no-lock) NOLOCK=1; shift ;;
     --branch) BRANCH="${2:-}"; shift 2 ;;
     --branch=*) BRANCH="${1#*=}"; shift ;;
-    -h|--help) sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "✗ 未知参数：$1（用 --help 看用法）"; exit 2 ;;
   esac
 done
@@ -80,7 +84,7 @@ take_lock() {
   fi
   return 1
 }
-if (( ! DRY )); then
+if (( ! DRY && ! NOLOCK )); then
   waited=0
   until take_lock; do
     if (( waited >= 90 )); then echo "⚠ 会话开场钩子正在同步主检出（等了 90 秒还没完），这次不动；过一会儿再跑本脚本"; exit 0; fi
