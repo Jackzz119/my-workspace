@@ -1,7 +1,7 @@
 # 新 worktree 要从主检出补的本地文件清单（gitignore 语法；匹配这里、而且被 git 忽略的文件才补）。这是唯一清单，项目按需增删：
 # Claude Code / Codex 桌面版建 worktree 时按它复制；Multica、Codex CLI --worktree、手动 git worktree add 不复制，
-# 由 ai/scripts/local-config.sh 按它补（会话开场钩子、bash ai/scripts/sync-worktree.sh、Multica 的 bash ai/scripts/bootstrap.sh 都经它），
-# 规矩是只补缺的、已有不覆盖、仓库内相对链接照建、其余复制成 600、内容不读不打印；Multica 不补两份会话钩子配置。
+# 由 ai/scripts/local-config.sh 按它补（会话开场钩子、bash ai/scripts/sync-worktree.sh 都经它），
+# 规矩是只补缺的、已有不覆盖、仓库内相对链接照建、其余复制成 600、内容不读不打印。Multica 的 bootstrap.sh 不从主检出复制任何东西（.env 在平台上配）。
 # 根目录 CLAUDE.md / AGENTS.md 由 ai/scripts/protocol-mirror.sh 对齐到本分支正本；项目特有的步骤写进 ai/scripts/worktree.local.sh。
 # 入库样板 .env.example 不被忽略，本来就不会复制。
 /CLAUDE.md

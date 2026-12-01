@@ -216,7 +216,7 @@ test("init / sync / pull：已有的 .claude/settings.json / .codex/hooks.json �
   const m = machine(root, "a", makeRemote(root));
   const tplClaude = JSON.parse(TEMPLATE_FILES["templates/ai/files/.claude/settings.json"]);
   const tplCodex = JSON.parse(TEMPLATE_FILES["templates/ai/files/.codex/hooks.json"]);
-  const startClaude = tplClaude.hooks.SessionStart.find((g) => g.matcher === "startup");
+  const startClaude = tplClaude.hooks.SessionStart.find((g) => g.hooks.some((h) => h.command.includes("session-start.sh")));
   assert.ok(startClaude, "模板的 Claude 设置里有开场钩子");
   // 模板加开场钩子之前就装好的本地配置：少开场钩子，多一个自己的钩子，outputStyle 大小写和模板不同
   const own = { hooks: [{ type: "command", command: "echo mine", timeout: 5 }] };

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 #
 # local-config.sh —— 从主检出补不进 git 的本地配置，只补缺的，最后跑项目自己的 worktree.local.sh（重复执行安全）。
-# AI 工作流模板（货架 templates/ai）的一部分，由 shelf 装到 <ai>/scripts/；sync-worktree.sh、bootstrap.sh、会话开场钩子都调它。
+# AI 工作流模板（货架 templates/ai）的一部分，由 shelf 装到 <ai>/scripts/；sync-worktree.sh 与会话开场钩子调它（Multica 的
+# bootstrap.sh 不调：Multica 不从主检出复制任何东西，用户 2026-11-30 定）。
 #
 # 补哪些：仓库根的 .worktreeinclude 是唯一清单（项目自己的植入物；gitignore 语法，语义和 Claude Code / Codex 桌面版一样：
 # 匹配清单、而且被 git 忽略的文件）。本检出有 .worktreeinclude 就用它，没有就用主检出的，都没有就按 .env / .env.* 补。
@@ -16,30 +17,27 @@
 #   - 其余（普通文件、指向仓库外的链接）→ 复制成独立文件（权限 600）；内容不读不打印
 # .mcp.json（里面有令牌，只管 Claude 侧）单独处理：本检出在主检出里面（桌面版的 .claude/worktrees/<名>）不复制——
 #   Claude 会往上读到主检出那份，这里另有一份会盖住它；在主检出外面就缺了补、和主检出不同就换成主检出的。
-# --multica（bootstrap.sh 用）：不补 .claude/settings.json、.codex/hooks.json 与 .mcp.json——
-#   Multica runtime 不该挂上项目的会话钩子，也不该拿到本机的令牌。
 # 本检出就是主检出：不补文件，只跑 worktree.local.sh。
 #
 # 用法：
-#   bash <ai>/scripts/local-config.sh [--root <检出>] [--agent claude|codex|all] [--multica] [--no-local-hook] [--dry-run]
+#   bash <ai>/scripts/local-config.sh [--root <检出>] [--agent claude|codex|all] [--no-local-hook] [--dry-run]
 set -euo pipefail
 
 SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 # shellcheck source=lib/common.sh
 source "$SCRIPTS/lib/common.sh"
 
-AGENT="all"; DRY=0; MULTICA=0; LOCAL_HOOK=1
+AGENT="all"; DRY=0; LOCAL_HOOK=1
 args=("$@")
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --agent) AGENT="${2:-}"; shift 2 ;;
     --agent=*) AGENT="${1#*=}"; shift ;;
-    --multica) MULTICA=1; shift ;;
     --no-local-hook) LOCAL_HOOK=0; shift ;;
     --dry-run) DRY=1; shift ;;
     --root) shift 2 ;;
     --root=*) shift ;;
-    -h|--help) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "✗ 未知参数：$1（用 --help 看用法）"; exit 2 ;;
   esac
 done
@@ -120,7 +118,6 @@ fill_from_list() {
   # 主检出里被 git 忽略的东西：--directory 把整个被忽略的目录收成一行（node_modules/ 之类），几十毫秒列完；按路径排序，根 .env 先于 app 下的链接
   while IFS= read -r -d '' rel; do
     case "$rel" in CLAUDE.md|AGENTS.md|.mcp.json) continue ;; esac
-    if (( MULTICA )); then case "$rel" in .claude/settings.json|.codex/hooks.json) continue ;; esac; fi
     case "${rel##*/}" in *.example|*.sample|*.template|*.dist) continue ;; esac
     if [[ "$rel" == */ ]]; then
       n=0
@@ -165,7 +162,7 @@ if [[ -z "$MAIN_ROOT" ]]; then
   echo "= 本地配置：本检出就是主检出，它就是真源"
 else
   fill_from_list
-  if (( ! MULTICA )) && [[ "$AGENT" != codex ]]; then fill_mcp_json; fi
+  if [[ "$AGENT" != codex ]]; then fill_mcp_json; fi
   echo "✓ 本地配置：补 $copied / 已有 $kept / 跳过 $skipped · .mcp.json $mcp_state$( ((DRY)) && echo '（dry-run）')"
 fi
 
@@ -173,5 +170,5 @@ fi
 hook="$ROOT/$AI_DIR/scripts/worktree.local.sh"
 if (( LOCAL_HOOK )) && [[ -f "$hook" ]]; then
   if (( DRY )); then echo "  [dry-run] 会跑项目补充步骤 $AI_DIR/scripts/worktree.local.sh"
-  else echo "→ 项目补充步骤：$AI_DIR/scripts/worktree.local.sh"; MAIN_ROOT="$MAIN_ROOT" bash "$hook"; fi
+  else echo "项目补充步骤：$AI_DIR/scripts/worktree.local.sh"; MAIN_ROOT="$MAIN_ROOT" bash "$hook"; fi
 fi
