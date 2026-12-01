@@ -105,6 +105,7 @@ font-weight:700;line-height:20px}
 .ann-sheet.ann-top{top:max(8px,env(safe-area-inset-top));bottom:auto;left:8px;right:8px;border-radius:16px;padding-bottom:16px}
 .ann-head,.ann-row,.ann-meta{display:flex;align-items:center;gap:8px}
 .ann-row{flex-wrap:wrap;justify-content:flex-end}
+.ann-ask{align-items:center}.ann-ask>span{flex:1 1 100%;font-size:14px}
 .ann-head>:first-child,.ann-meta>.ann-loc{flex:1}
 .ann-loc,.ann-hint{margin:0;font-size:13px;color:var(--ann-mute)}
 .ann-loc,.ann-quote,.ann-note{overflow-wrap:anywhere}
@@ -757,6 +758,8 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
     };
 
     const openComposer = (t) => {
+        // a composer with words in it is not swept away by the next one: ask first, then open this one
+        if (writing()) return ask(() => openComposer(t));
         closePanel();
         hideChip();
         const panel = make(COMPOSER);
@@ -765,6 +768,13 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
         loc.textContent = t.kind === 'n' ? '留言' : t.loc || '批注';
         Object.assign(quote, { textContent: t.quote || '', hidden: !t.quote });
         if (S.volatile) hint.textContent = '这里存不住，刷新就会丢，写完记得在「清单」里复制';
+        const old = drafts()[sig(t)];
+        if (old && old.text) (ta.value = old.text), (hint.textContent = '上次没存的草稿，接着写');
+        // the timer is the page's, not this box's: saving or dropping cancels it, so a note saved at once leaves no draft
+        ta.addEventListener('input', () => {
+            clearTimeout(S.draftT);
+            S.draftT = setTimeout(() => keepDraft(t, clean(ta.value) ? ta.value : ''), 250);
+        });
         // the pictures picked so far: a preview each, until the note is saved and they have asset ids
         const pics = [];
         const unpick = (p) => (URL.revokeObjectURL(p.url), pics.splice(pics.indexOf(p), 1), showPics());
@@ -813,8 +823,9 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
             }
         };
         field(ta, () => store.click());
-        Object.assign(S, { t, ta, pics });
+        Object.assign(S, { t, ta, pics, store });
         show(panel);
+        if (ta.value) grow(ta);
         if (t.el) frame(ring, t.el);
         ring.hidden = !(hovered = t.el || null);
         ta.focus({ preventScroll: true });
@@ -831,6 +842,8 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
         S.notes.push(n);
         save();
         send(n);
+        clearTimeout(S.draftT);
+        keepDraft(t, '');
         closePanel();
         if (t.range) getSelection().removeAllRanges();
         paint();
@@ -845,7 +858,7 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
         panel.classList.add(narrow ? 'ann-sheet' : 'ann-side');
         // writing on a phone: the keyboard takes the lower half, so the box hangs from the top instead
         if (narrow && panel.matches('.ann-composer')) panel.classList.add('ann-top');
-        panel.querySelector('.ann-x').onclick = closePanel;
+        panel.querySelector('.ann-x').onclick = () => tryClose();
         root.append((S.panel = panel));
         S.shown = Date.now();
         fit();
@@ -870,6 +883,47 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
         }
     };
     const typed = () => S.ta && (clean(S.ta.value) || (S.pics && S.pics.length));
+    // Drafts: what is typed in the composer (a note or 留言) is kept in this browser as it is typed, under the place it
+    // notes, and comes back when that place is opened again; closing with words in the box asks first. Pictures are
+    // not kept in a draft.
+    const sig = (t) => [t.kind, t.loc || '', t.path || '', (t.quote || '').slice(0, 80)].join('|');
+    const drafts = () => attempt(() => JSON.parse(localStorage.getItem(S.key + ':drafts') || '{}') || {}, {});
+    const keepDraft = (t, text) =>
+        attempt(() => {
+            const d = drafts();
+            if (text) d[sig(t)] = { text, at: Date.now() };
+            else delete d[sig(t)];
+            for (const k of Object.keys(d).sort((a, b) => d[b].at - d[a].at).slice(20)) delete d[k];
+            localStorage.setItem(S.key + ':drafts', JSON.stringify(d));
+        });
+    const writing = () => !!(S.panel && S.panel.matches('.ann-composer') && typed());
+    // Closing a composer with words in it asks first: save, drop, or keep writing. `then` runs once it is closed.
+    const ask = (then) => {
+        let row = S.panel.querySelector('.ann-ask');
+        if (!row) {
+            row = make(
+                '<div class="ann-row ann-ask" role="alertdialog" aria-label="还没存"><span>这段还没存。</span><button type="button" class="ann-btn ann-primary">存下来</button><button type="button" class="ann-btn">不要了</button><button type="button" class="ann-btn">接着写</button></div>'
+            );
+            const [keep, drop, back] = row.querySelectorAll('button');
+            keep.onclick = async () => {
+                const next = row.then;
+                if (S.store) await S.store.onclick();
+                if (!S.panel && next) next();
+            };
+            drop.onclick = () => {
+                const next = row.then;
+                clearTimeout(S.draftT);
+                keepDraft(S.t, '');
+                closePanel();
+                if (next) next();
+            };
+            back.onclick = () => (row.remove(), S.ta && S.ta.focus({ preventScroll: true }));
+            S.panel.append(row);
+        }
+        row.then = then;
+        row.querySelector('button').focus({ preventScroll: true });
+    };
+    const tryClose = (then) => (writing() ? ask(then) : (closePanel(), then && then()));
     // leave quickly and plainly (no spring), then go; without motion, at once
     const leave = (el, to, ms = 160) => {
         if (!el || matchMedia('(prefers-reduced-motion: reduce)').matches || !el.animate) return el && el.remove();
@@ -901,6 +955,8 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
     // from another device, it does not arrive again: it keeps its scroll and the focus, and each note that changed
     // place slides there from where it was.
     const openDrawer = (focus) => {
+        // a pin or the list over a box with words in it: ask first, then open the list
+        if (writing()) return ask(() => openDrawer(focus));
         const old = S.panel && S.panel.matches('.ann-drawer') ? S.panel : null;
         const tops = new Map();
         for (const li of old ? old.querySelectorAll('.ann-item') : [])
@@ -1441,7 +1497,7 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
             : S.view && S.view.isConnected
               ? leave(S.view, { opacity: 0 })
               : S.panel
-                ? closePanel()
+                ? tryClose()
                 : S.picking
                   ? setPicking(false)
                   : F.on
@@ -1462,9 +1518,18 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
         [pins, ring, chip, banner, free, list, copier, badge, pill, toastEl, scrim] = $(root, parts);
         pill.textContent = cfg.label;
         banner.textContent = `点一下要批注的内容 · 再点「${cfg.label}」退出`;
-        pill.onclick = () => closePanel() || setPicking(!S.picking);
+        pill.onclick = () => tryClose(() => setPicking(!S.picking));
         free.onclick = () => openComposer({ kind: 'n' });
-        list.onclick = () => (S.panel && S.panel.matches('.ann-drawer') ? closePanel() : openDrawer());
+        list.onclick = () => (S.panel && S.panel.matches('.ann-drawer') ? closePanel() : tryClose(() => openDrawer()));
+        // leaving or reloading the page with words in the box: the browser asks too (the draft is kept anyway)
+        addEventListener('beforeunload', (e) => {
+            if (!writing()) return;
+            // what was typed in the last moment is kept too
+            clearTimeout(S.draftT);
+            if (clean(S.ta.value)) keepDraft(S.t, S.ta.value);
+            e.preventDefault();
+            e.returnValue = '';
+        });
         copier.onclick = () => copy();
         let closer;
         [finder, q, count, seek] = $(root, '.ann-find .ann-q .ann-count .ann-seek');
@@ -1494,7 +1559,7 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
             closeFind();
         });
         // the tap that opened a sheet must not close it again through the scrim
-        scrim.onclick = () => Date.now() - S.shown > 400 && !typed() && closePanel();
+        scrim.onclick = () => Date.now() - S.shown > 400 && tryClose();
         chip.onmousedown = (e) => e.preventDefault(); // keep the selection on desktop
         chip.onclick = () => S.sel && openComposer(fromSelection(S.sel));
         // keys pressed inside the layer stay there: the page's own shortcuts never see them

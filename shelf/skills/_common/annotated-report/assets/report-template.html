@@ -462,8 +462,13 @@ details.toc-mobile nav { max-height: 60vh; overflow: auto; padding: 0 8px 10px; 
                         // a kept fold, before the list below is drawn; inside the title, no element of the page
                         // changes its place among its siblings (notes find their elements by that place)
                         try {
+                            // folded unless this reader opened it before (user 2026-12-01: the contents start folded)
                             const layout = document.currentScript.closest('.layout');
-                            if (localStorage.getItem('report-toc') === 'folded') layout.dataset.toc = 'folded';
+                            let open = false;
+                            try {
+                                open = localStorage.getItem('report-toc') === 'open';
+                            } catch {}
+                            if (!open) layout.dataset.toc = 'folded';
                         } catch {}
                     </script>
                     <button type="button" class="fold-all" hidden>全部展开</button>
@@ -548,7 +553,7 @@ details.toc-mobile nav { max-height: 60vh; overflow: auto; padding: 0 8px 10px; 
     if (phoneToc) phoneToc.addEventListener('click', (event) => event.target.closest('a') && (phoneToc.open = false));
 
     // Fold the contents rail down to its button and open it again. Each reader's choice is kept in this browser
-    // (where storage is blocked the rail just starts open); the script in the rail's title applies a kept fold.
+    // (it starts folded until a reader opens it, also where storage is blocked); the script in the rail's title applies it.
     const fold = document.querySelector('.toc-fold');
     if (fold) {
         const layout = fold.closest('.layout');
@@ -588,8 +593,7 @@ details.toc-mobile nav { max-height: 60vh; overflow: auto; padding: 0 8px 10px; 
                 html.style.overflowAnchor = '';
             }, 1200);
             try {
-                if (folded) localStorage.setItem('report-toc', 'folded');
-                else localStorage.removeItem('report-toc');
+                localStorage.setItem('report-toc', folded ? 'folded' : 'open');
             } catch {}
             // what is laid over the page by position (the annotation layer's numbers) follows
             dispatchEvent(new Event('resize'));
