@@ -10,7 +10,7 @@
 
 worktree 是新建的，技能目录还不存在；根目录的 `CLAUDE.md` / `AGENTS.md` 可能不存在，**也可能已经是 runtime 注入的身份简报**。**任何阅读、任何改动之前**，先在 worktree 根目录跑 `bash ai/scripts/bootstrap.sh`（没装 AI 工作流模板的老项目，跑已弃用的旧路径 `ai/jaAgents/bootstrap.sh`，效果相同；装了模板的一律用新路径。`ai/scripts/sync-worktree.sh` 是本机会话的保底脚本，Multica 用不上）。
 
-它把 `ai/jaSkills/` 下的全部技能复制进你的技能目录（Claude 系 `.claude/skills/`，Codex 系 `.agents/skills/`），把本文件复制成根目录的 `CLAUDE.md`（Claude 系）或 `AGENTS.md`（Codex 系），补齐主检出里被 git 忽略、本 worktree 缺的 `.env` 类环境配置（细则见脚本头部注释）；落点全部 gitignored，不会混进你的提交。最后跑项目自己的补充步骤 `ai/scripts/worktree.local.sh`，以它的输出为准。根目录已有身份简报时，本文件追加在简报下面，用 `BEGIN` / `END` 标记包住；再跑只替换这一块，简报原样保留。**不要加 `--force`**：它会把身份简报整份换成本文件，身份与报告规则就从上下文里消失了。
+它把 `ai/jaSkills/` 下的全部技能复制进你的技能目录（Claude 系 `.claude/skills/`，Codex 系 `.agents/skills/`），把本文件复制成根目录的 `CLAUDE.md`（Claude 系）或 `AGENTS.md`（Codex 系）；不从主检出复制任何东西：`.env` 这类本地配置在 Multica 平台上配。落点全部 gitignored，不会混进你的提交。最后跑项目自己的补充步骤 `ai/scripts/worktree.local.sh`，以它的输出为准。根目录已有身份简报时，本文件追加在简报下面，用 `BEGIN` / `END` 标记包住；再跑只替换这一块，简报原样保留。**不要加 `--force`**：它会把身份简报整份换成本文件，身份与报告规则就从上下文里消失了。
 
 跑完后**从头读一遍生成的协议文档**，按 §一 准备上下文，再干活。脚本重复执行安全，同一 worktree 再跑也无妨。
 
