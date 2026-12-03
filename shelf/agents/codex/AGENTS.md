@@ -89,6 +89,7 @@ agent 的持久记忆（Claude 侧是 auto-memory：`~/.claude/projects/<项目>
     - side chat（`/side`、`/btw`、app 的 Open Side Chat）：上下文里有 Codex 注入的边界说明 `You are in a side conversation, not the main thread.`，看到就标。
     - fork 与子 agent：shell 里的 `$CODEX_THREAD_ID` 是本会话的 id，拿它查 Codex 的会话库：`sqlite3 ~/.codex/state_*.sqlite "select source, rollout_path from threads where id='$CODEX_THREAD_ID'"`。`source` 里有 `subagent` 就是子 agent；`rollout_path` 那个文件第一行（`session_meta`）带 `forked_from_id` 就是 fork。
     - 变量为空、库或字段对不上时，用户说了是分出来的、或开场上下文写明了，才标。
+- 能归档了要标出来（用户 2026-12-03 定）：方括号里最后加 `·可收尾`，如 `[<模型>·<effort>·可收尾] Data Hub 404 排查`、`[<模型>·<effort>·sidechat·可收尾] Data Hub 404 排查`，用户扫一眼标题列表就知道哪些能归档。判据：交代的活都落了地（改动合进集成分支，或写明放弃并告诉了用户），worktree 干净、没有自己没关的 PR，没有还在跑的后台任务、开发服务器或子 agent，也没有在等用户回答的事；归档它不会丢东西，也不会停掉别人在用的服务。达到了就按下面的手法提醒用户改名，不等用户问；又接到活就提醒去掉。主会话收尾时，它开出来的会话达标的一并列出改名建议。
 - 手法（Codex 侧）：改名是客户端动作（`/rename` 等），agent 的工具里没有改名工具，所以动作是把标题算好、提醒用户按一下：`【建议改名】[<模型>·<effort>] <短名词短语> —— 打 /rename 回车即可`。不要写成「已更新标题」——没有权限做的事写了就是假交付。非交互场景（`codex exec`）在该轮输出第一行写 `【本轮任务】[<模型>·<effort>] <短名词短语>`。以后接上能改名的工具（MCP / plugin 包一层 app-server 的 `thread/name/set`）就改成直接改、不提醒。
 
 ## Log 规范
