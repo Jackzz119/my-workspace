@@ -76,6 +76,7 @@ Claude 的 auto-memory（`~/.claude/projects/<项目>/memory/`：`MEMORY.md` 索
 - 写「在做什么」，不写「做完了什么」：短名词短语并带上对象。`技能真源统一到 ai/jaSkills` 好过 `更新文档`；`Data Hub 404 排查` 好过 `修 bug`。
 - 最前面加模型和 effort（用户 2026-10-25 定）：`[Opus 5.5·max] Data Hub 404 排查`；中途换了模型或 effort，标题跟着改。
 - side chat 要标出来（用户 2026-10-27 定）：方括号里在 effort 后面加 `·sidechat`，如 `[Opus 5.5·max·sidechat] Data Hub 404 排查`。判据：`get_session("self")` 带 `parentSessionId`，且 `detached` 不是 true。用户开的 side chat（Cmd+; / `/btw`）、从别的会话分叉出来的、别的会话用 `start_session` 开的都算；用户把它移到顶层（Detach to top level）后去掉。side chat 开出来时标题照抄父会话，第一轮就按本条改成自己的。
+- 能归档了要标出来（用户 2026-12-03 定）：方括号里最后加 `·可收尾`，如 `[Opus 5.5·max·可收尾] Data Hub 404 排查`、`[Opus 5.5·max·sidechat·可收尾] Data Hub 404 排查`，用户扫一眼标题列表就知道哪些能归档。判据：交代的活都落了地（改动合进集成分支，或写明放弃并告诉了用户），worktree 干净、没有自己没关的 PR，没有还在跑的后台任务、开发服务器或子会话，也没有在等用户回答的事；归档它不会丢东西，也不会停掉别人在用的服务。达到了就加，不等用户问；又接到活就去掉。主会话收尾时，名下达标的子会话一并加上。
 - 手法：用会话改名工具改（改本会话时 `session_id` 传 `"self"`；模型和 effort 用同组的 `get_session` 查，查不到 effort 就只写模型），改完不用特意汇报。
 
 ## Log 规范
