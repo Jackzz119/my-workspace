@@ -608,17 +608,34 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
         B.anim.finished.then(done, done);
         setTimeout(done, 280);
     };
+    const landed = (to) => {
+        const { top } = to.getBoundingClientRect();
+        return !shutAround(to).length && top > -innerHeight / 2 && top < innerHeight;
+    };
     const settled = () => {
-        for (let o; (o = B.from[B.from.length - 1]) && (!o.el.isConnected || isBack(o)); ) B.from.pop();
+        for (let o; (o = B.from[B.from.length - 1]); B.from.pop()) {
+            if (!o.el.isConnected) continue;
+            if (!isBack(o)) {
+                o.left = true;
+                break;
+            }
+            // still in sight, and so is the target: a short jump. Without the target the page has yet to move (slow phone)
+            if (!o.left && !landed(o.to) && performance.now() - o.at < 3000) return rest(300);
+        }
         showBack(B.from.length > 0);
     };
-    // a scroll on its way puts this off until it has stopped; where none starts, the jump went nowhere
-    const rest = (ms) => (clearTimeout(B.wait), (B.wait = setTimeout(settled, ms)));
-    const leaveFrom = (el, link = false) => {
+    // a scroll on its way puts this off until it has stopped
+    const rest = (ms) => {
+        clearTimeout(B.wait);
+        B.wait = setTimeout(settled, ms);
+    };
+    const leaveFrom = (el, to, link = false) => {
         if (!el) return;
         const last = B.from[B.from.length - 1];
         // a second click on the same link while the page is still moving is one jump
-        if (!last || last.el !== el) B.from.push({ el, link, top: el.getBoundingClientRect().top });
+        if (!last || last.el !== el) {
+            B.from.push({ el, to, link, top: el.getBoundingClientRect().top, at: performance.now() });
+        }
         if (B.from.length > 30) B.from.shift();
         rest(500);
     };
@@ -648,14 +665,15 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
         const a = e.target.closest && e.target.closest('a[href^="#"]');
         if (!a || inUI(a) || a.closest('nav') || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
         const id = attempt(() => decodeURIComponent(a.getAttribute('href').slice(1)), '');
-        if (id && document.getElementById(id)) leaveFrom(a, true);
+        const to = id && document.getElementById(id);
+        if (to) leaveFrom(a, to, true);
     };
     const jump = (n) => {
         const m = markOf(n);
         const node = m.range && m.range.startContainer;
         const el = (node && (node.nodeType === 1 ? node : node.parentElement)) || m.el;
         if (!el) return toast('页面上找不到这一处了');
-        leaveFrom(reading());
+        leaveFrom(reading(), el);
         closePanel();
         // in a fold the reader has not opened, the fold opens first: while it is closed there is nothing to go to
         for (const d of shutAround(node || m.el)) d.open = true;
