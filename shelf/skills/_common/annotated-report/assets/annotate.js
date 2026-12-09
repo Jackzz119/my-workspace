@@ -10,7 +10,8 @@
 // opens a find bar for the page: the host app's own find may not reach into an artifact's frame, and a phone has none.
 // The reader can reorder the list (buttons, or the grip on a desktop); the order is each note's `pos`. A note inside a
 // closed <details> (a report's fold) shows its number on that fold's summary line, and a jump to it, from the list or
-// from a find hit, opens the fold first.
+// from a find hit, opens the fold first. After a jump, by a link within the page or from the list, 返回原位 over the
+// dock takes the reader back to where they were.
 (() => {
     'use strict';
     if (window.__annotate) return;
@@ -29,7 +30,7 @@
     // the database's collection once known (null: none here); a move made before then waits for it
     S.ready = new Promise((ok) => (S.linked = ok));
     let root, ring, pins, chip, banner, pill, list, copier, badge, scrim, toastEl, hovered, raf, timer;
-    let finder, q, count, prevB, nextB, seek;
+    let finder, q, count, prevB, nextB, seek, back;
 
     const DARK = `--ann-bg:#27242c;--ann-fg:#f3eee6;--ann-mute:#aea6b4;--ann-line:#ffffff2e;--ann-soft:#35313b;--ann-hi:#f2a65e;
 --ann-ink:#24170b;--ann-ring:#f6a55c;--ann-wash:#f6a55c24;--ann-bad:#ff8f86;--ann-sh:0 12px 32px -10px #000d;color-scheme:dark`;
@@ -54,10 +55,12 @@ ${HITS_DARK(':root[data-theme=dark]')}
 [data-ann-mark]{outline:2px dashed #e8742ab3;outline-offset:3px}
 .ann-btn,.ann-panel,.ann-ta,.ann-item{border:1px solid var(--ann-line);background:var(--ann-bg);color:var(--ann-fg)}
 .ann-btn,.ann-chip,.ann-pin,.ann-x,.ann-link,.ann-jump,.ann-fb{cursor:pointer;touch-action:manipulation}
-.ann-dock .ann-btn,.ann-panel,.ann-banner,.ann-toast,.ann-chip,.ann-find{box-shadow:var(--ann-sh)}
+.ann-dock .ann-btn,.ann-back,.ann-panel,.ann-banner,.ann-toast,.ann-chip,.ann-find{box-shadow:var(--ann-sh)}
 .ann-dock{position:fixed;right:max(14px,env(safe-area-inset-right));bottom:var(--ann-b);display:flex;gap:8px}
 .ann-btn{display:inline-flex;align-items:center;gap:6px;min-height:40px;padding:0 16px;border-radius:22px;font-weight:600}
 .ann-dock .ann-btn{min-width:44px;min-height:44px}
+.ann-back{position:fixed;right:max(14px,env(safe-area-inset-right));bottom:calc(var(--ann-b) + 54px);min-height:44px;padding:0 16px 0 13px}
+.ann-back::before{content:"";width:18px;height:18px;background:currentColor;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7.5 4 3.5 8l4 4M4 8h7.5a4.5 4.5 0 0 1 0 9H8'/%3E%3C/svg%3E") center/contain no-repeat}
 .ann-copy{gap:0}
 .ann-seek{justify-content:center;padding:0}
 .ann-ico{display:block;position:relative;width:13px;height:13px;margin:-3px 0 0 -3px;border:2px solid currentColor;border-radius:50%}
@@ -168,7 +171,7 @@ img:not(.ann-root img){cursor:zoom-in}
 .ann-sheet{animation:ann-sheet .54s var(--ann-spring) both}
 @keyframes ann-drop{from{translate:0 -110%}}
 .ann-sheet.ann-top{animation-name:ann-drop}
-.ann-chip,.ann-toast,.ann-banner{animation:ann-rise .54s var(--ann-spring) both}
+.ann-chip,.ann-toast,.ann-banner,.ann-back{animation:ann-rise .54s var(--ann-spring) both}
 @keyframes ann-fall{from{opacity:0;translate:0 -8px;scale:.96}}
 .ann-find{animation:ann-fall .54s var(--ann-spring) both;transform-origin:100% 0}
 .ann-scrim,.ann-view{animation:ann-fade .22s ease-out both}
@@ -188,7 +191,7 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
     // static markup; page and reader text goes in through textContent only
     const X = '<button type="button" class="ann-x" aria-label="关闭">✕</button>';
     const FIND = `<div class="ann-find" role="search" aria-label="页内搜索" hidden><input type="search" class="ann-q" placeholder="搜索这份报告" aria-label="搜索这份报告" enterkeyhint="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"><span class="ann-count" role="status" aria-live="polite"></span><button type="button" class="ann-fb" aria-label="上一处（Shift+回车）" title="上一处（Shift+回车）" disabled>↑</button><button type="button" class="ann-fb" aria-label="下一处（回车）" title="下一处（回车）" disabled>↓</button><button type="button" class="ann-fb" aria-label="关闭搜索（Esc）" title="关闭搜索（Esc）">✕</button></div>`;
-    const ROOT = `<div class="ann-root"><style>${STYLE}</style><div class="ann-pins"></div><div class="ann-ring" hidden></div><button type="button" class="ann-chip" hidden>批注这段</button>${FIND}<div class="ann-banner" hidden></div><div class="ann-dock"><button type="button" class="ann-btn ann-seek" aria-expanded="false"><span class="ann-ico"></span></button><button type="button" class="ann-btn ann-free">留言</button><button type="button" class="ann-btn ann-list" hidden>清单<span class="ann-badge"></span></button><button type="button" class="ann-btn ann-copy" aria-label="复制全部批注" hidden>复制<span class="ann-wide">全部</span></button><button type="button" class="ann-btn ann-pill" aria-pressed="false"></button></div><div class="ann-toast" role="status" hidden></div><div class="ann-scrim" hidden></div></div>`;
+    const ROOT = `<div class="ann-root"><style>${STYLE}</style><div class="ann-pins"></div><div class="ann-ring" hidden></div><button type="button" class="ann-chip" hidden>批注这段</button>${FIND}<div class="ann-banner" hidden></div><button type="button" class="ann-btn ann-back" hidden>返回原位</button><div class="ann-dock"><button type="button" class="ann-btn ann-seek" aria-expanded="false"><span class="ann-ico"></span></button><button type="button" class="ann-btn ann-free">留言</button><button type="button" class="ann-btn ann-list" hidden>清单<span class="ann-badge"></span></button><button type="button" class="ann-btn ann-copy" aria-label="复制全部批注" hidden>复制<span class="ann-wide">全部</span></button><button type="button" class="ann-btn ann-pill" aria-pressed="false"></button></div><div class="ann-toast" role="status" hidden></div><div class="ann-scrim" hidden></div></div>`;
     const COMPOSER = `<div class="ann-panel ann-composer" role="dialog" aria-label="写批注"><div class="ann-head"><span class="ann-loc"></span>${X}</div><blockquote class="ann-quote"></blockquote><textarea class="ann-ta" rows="4" enterkeyhint="done" placeholder="写下你的意见…（回车存下，Shift+回车换行）" aria-label="批注内容"></textarea><div class="ann-imgs" hidden></div><p class="ann-hint" aria-live="polite"></p><div class="ann-row"><input type="file" accept="image/*" multiple hidden><button type="button" class="ann-btn ann-pic" hidden>图片</button><button type="button" class="ann-btn ann-primary">存下来</button></div></div>`;
     const DRAWER = `<div class="ann-panel ann-drawer" role="dialog" aria-label="批注清单"><div class="ann-head"><strong></strong>${X}</div><p class="ann-hint" aria-live="polite"></p><ol class="ann-items"></ol><textarea class="ann-ta" readonly hidden aria-label="批注清单全文"></textarea><div class="ann-row ann-acts"></div></div>`;
     const ITEM = `<li class="ann-item"><div class="ann-meta"><span class="ann-loc"></span></div><button type="button" class="ann-jump" title="跳到原处"><span class="ann-quote"></span></button><div class="ann-note"></div><div class="ann-imgs" hidden></div></li>`;
@@ -582,11 +585,77 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
             setTimeout(() => f.remove(), 1600);
         }
     };
+    // Back to where a jump left from. A link to a place on this page, or a quote in the list, takes the reader away
+    // from what they were reading; once the page has settled somewhere else, the button over the dock takes them back,
+    // one jump at a time, to the same height on screen. It goes when they are back, also by their own scrolling. The
+    // contents (nav) are not counted: they are the way around the page, not a detour from it.
+    const B = { from: [], on: false, wait: 0, anim: null };
+    const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const isBack = ({ el, top, link }) => {
+        if (shutAround(el).length) return false; // its fold has been closed since: not on screen, whatever its box says
+        const r = el.getBoundingClientRect();
+        return link ? r.bottom > 0 && r.top < innerHeight : Math.abs(r.top - top) < innerHeight / 2;
+    };
+    const showBack = (on) => {
+        if (on === B.on) return;
+        B.on = on;
+        if (B.anim) B.anim.cancel();
+        if (on) return (back.hidden = false);
+        const done = () => B.on || (back.hidden = true);
+        if (calm() || !back.animate) return done();
+        const to = { opacity: 0, translate: '0 8px' };
+        B.anim = back.animate([{}, to], { duration: 160, easing: 'cubic-bezier(.4,0,1,1)', fill: 'forwards' });
+        B.anim.finished.then(done, done);
+        setTimeout(done, 280);
+    };
+    const settled = () => {
+        for (let o; (o = B.from[B.from.length - 1]) && (!o.el.isConnected || isBack(o)); ) B.from.pop();
+        showBack(B.from.length > 0);
+    };
+    // a scroll on its way puts this off until it has stopped; where none starts, the jump went nowhere
+    const rest = (ms) => (clearTimeout(B.wait), (B.wait = setTimeout(settled, ms)));
+    const leaveFrom = (el, link = false) => {
+        if (!el) return;
+        const last = B.from[B.from.length - 1];
+        // a second click on the same link while the page is still moving is one jump
+        if (!last || last.el !== el) B.from.push({ el, link, top: el.getBoundingClientRect().top });
+        if (B.from.length > 30) B.from.shift();
+        rest(500);
+    };
+    // the block being read: the first one from a third of the way down the screen
+    const reading = () => {
+        for (let y = innerHeight / 3; y < innerHeight; y += 24) {
+            const at = document.elementsFromPoint(innerWidth / 2, y).find((e) => !inUI(e));
+            const el = at && blockOf(at);
+            if (el && isBlock(el)) return el;
+        }
+        return null;
+    };
+    const goBack = () => {
+        const o = B.from.pop();
+        if (!o) return;
+        for (const d of shutAround(o.el)) d.open = true;
+        // a link comes back on screen even if the window has become smaller since
+        const want = o.link ? Math.min(Math.max(o.top, 16), innerHeight - 80) : o.top;
+        scrollBy({ top: o.el.getBoundingClientRect().top - want, behavior: calm() ? 'instant' : 'smooth' });
+        flash({ el: o.el });
+        if (o.link) o.el.focus({ preventScroll: true });
+        showBack(B.from.length > 0);
+        rest(500);
+    };
+    // a plain click on a link to a place on this page, seen before the page or its host acts on it
+    const onLeave = (e) => {
+        const a = e.target.closest && e.target.closest('a[href^="#"]');
+        if (!a || inUI(a) || a.closest('nav') || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        const id = attempt(() => decodeURIComponent(a.getAttribute('href').slice(1)), '');
+        if (id && document.getElementById(id)) leaveFrom(a, true);
+    };
     const jump = (n) => {
         const m = markOf(n);
         const node = m.range && m.range.startContainer;
         const el = (node && (node.nodeType === 1 ? node : node.parentElement)) || m.el;
         if (!el) return toast('页面上找不到这一处了');
+        leaveFrom(reading());
         closePanel();
         // in a fold the reader has not opened, the fold opens first: while it is closed there is nothing to go to
         for (const d of shutAround(node || m.el)) d.open = true;
@@ -1241,7 +1310,7 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
         if (!S.picking) {
             const pic = !inUI(e.target) && e.target.closest && e.target.closest('img');
             if (pic && !pic.closest('a')) viewPic(pic.currentSrc || pic.src);
-            return;
+            return onLeave(e);
         }
         if (inUI(e.target)) return;
         e.preventDefault();
@@ -1552,6 +1621,8 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
             e.preventDefault();
             stepFind(e.shiftKey ? -1 : 1);
         });
+        back = root.querySelector('.ann-back');
+        back.onclick = goBack;
         finder.addEventListener('keydown', (e) => {
             if (e.key !== 'Escape' || composing || e.isComposing || e.keyCode === 229) return;
             e.preventDefault();
@@ -1587,7 +1658,7 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
         });
         addEventListener('load', paint); // late images and fonts move things: marks and pins again
         // inner scrollers and late layout move the pins; a fold opening or closing moves them on or off its line
-        addEventListener('scroll', (e) => e.target !== document && later(), passive);
+        addEventListener('scroll', (e) => (e.target !== document ? later() : B.from.length && rest(160)), passive);
         document.addEventListener('toggle', later, true);
         document.addEventListener('selectionchange', () => {
             clearTimeout(timer);

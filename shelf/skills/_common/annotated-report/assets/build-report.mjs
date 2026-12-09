@@ -187,7 +187,9 @@ export function renderReport(source, { repoUrl = '', baseDir = process.cwd() } =
                 );
             }
             const caption = alt ? `<figcaption>${inline(alt)}</figcaption>` : '';
-            return `<figure class="img" data-anchor="${esc(count('f'))}"><img src="${esc(src)}" alt="${esc(alt)}" loading="lazy">${caption}</figure>`;
+            // a picture written into the page is laid out at once: loaded late, it would push the place a link jumps to
+            const lazy = src.startsWith('data:') ? '' : ' loading="lazy"';
+            return `<figure class="img" data-anchor="${esc(count('f'))}"><img src="${esc(src)}" alt="${esc(alt)}"${lazy}>${caption}</figure>`;
         });
         return `<div class="figs">${items.join('')}</div>`;
     };
