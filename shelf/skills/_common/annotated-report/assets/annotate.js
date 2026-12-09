@@ -59,7 +59,7 @@ ${HITS_DARK(':root[data-theme=dark]')}
 .ann-dock{position:fixed;right:max(14px,env(safe-area-inset-right));bottom:var(--ann-b);display:flex;gap:8px}
 .ann-btn{display:inline-flex;align-items:center;gap:6px;min-height:40px;padding:0 16px;border-radius:22px;font-weight:600}
 .ann-dock .ann-btn{min-width:44px;min-height:44px}
-.ann-back{position:fixed;right:max(14px,env(safe-area-inset-right));bottom:calc(var(--ann-b) + 54px);min-height:44px;padding:0 16px 0 13px}
+.ann-back{position:fixed;right:max(14px,env(safe-area-inset-right));bottom:calc(var(--ann-b) + 56px);min-height:44px;padding:0 16px 0 13px}
 .ann-back::before{content:"";width:18px;height:18px;background:currentColor;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7.5 4 3.5 8l4 4M4 8h7.5a4.5 4.5 0 0 1 0 9H8'/%3E%3C/svg%3E") center/contain no-repeat}
 .ann-copy{gap:0}
 .ann-seek{justify-content:center;padding:0}
@@ -93,6 +93,7 @@ padding:8px 14px;border:0;border-radius:18px;background:var(--ann-fg);color:var(
 .ann-banner,.ann-toast,.ann-ring{pointer-events:none}
 .ann-banner{top:max(10px,env(safe-area-inset-top));font-size:13px}
 .ann-toast{z-index:1;bottom:calc(var(--ann-b) + 58px)}
+.ann-back:not([hidden])~.ann-toast{bottom:calc(var(--ann-b) + 112px)}
 .ann-chip{position:absolute;transform:none;min-height:40px;padding:0 16px;font-weight:600}
 .ann-ring{position:absolute;border:2px solid var(--ann-ring);border-radius:8px;background:var(--ann-wash)}
 .ann-flash{animation:ann-flash .8s ease-out 2}
@@ -187,7 +188,8 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
 .ann-btn,.ann-chip,.ann-link{min-height:44px}
 .ann-fb{width:44px;height:44px;border-radius:22px}
 .ann-grip{display:none}}
-@media (prefers-reduced-motion:reduce){.ann-flash{animation:none}}`;
+@media (prefers-reduced-motion:reduce){.ann-flash{animation:none}}
+@media print{.ann-root{display:none}}`;
     // static markup; page and reader text goes in through textContent only
     const X = '<button type="button" class="ann-x" aria-label="关闭">✕</button>';
     const FIND = `<div class="ann-find" role="search" aria-label="页内搜索" hidden><input type="search" class="ann-q" placeholder="搜索这份报告" aria-label="搜索这份报告" enterkeyhint="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"><span class="ann-count" role="status" aria-live="polite"></span><button type="button" class="ann-fb" aria-label="上一处（Shift+回车）" title="上一处（Shift+回车）" disabled>↑</button><button type="button" class="ann-fb" aria-label="下一处（回车）" title="下一处（回车）" disabled>↓</button><button type="button" class="ann-fb" aria-label="关闭搜索（Esc）" title="关闭搜索（Esc）">✕</button></div>`;
@@ -632,8 +634,11 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
     const leaveFrom = (el, to, link = false) => {
         if (!el) return;
         const last = B.from[B.from.length - 1];
-        // a second click on the same link while the page is still moving is one jump
-        if (!last || last.el !== el) {
+        const again = last && last.el === el;
+        // a second click while the page is still moving is the same jump; once the reader has been away it is a new one,
+        // from where the place is on screen now
+        if (again && last.left) B.from.pop();
+        if (!again || last.left) {
             B.from.push({ el, to, link, top: el.getBoundingClientRect().top, at: performance.now() });
         }
         if (B.from.length > 30) B.from.shift();
