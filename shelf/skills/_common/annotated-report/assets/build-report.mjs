@@ -3,7 +3,13 @@
 // annotation layer is inlined. The default template follows the claude.ai artifact page contract, so the output can
 // be published as it is.
 //   node <skill dir>/assets/build-report.mjs <src.md> <out.html> --title "…" --source "<repo path>"
-//        [--template <file>] [--repo-url <base>]
+//        [--template <file>] [--repo-url <base>] [--attach <path in the artifact>=<file> …]
+//
+// One report is one scope. Files published with the report (clickable drafts) are given with --attach, once each:
+// comps/a.html=<file> writes that page beside the built one, at <out dir>/comps/a.html, with the annotation layer
+// inlined as one of the report's pages: its notes go with the report's, named by the label of the link to it, and it
+// carries a 回到报告 link back to the built page (which the artifact serves as index.html). A ./ link with no
+// --attach, an --attach nothing links to, or a draft without doctype, charset or viewport is a warning.
 //
 // Dialect (blank lines separate blocks):
 //   ## / ### headings with an optional {#id} (an id is made up when missing); a leading number (4.1 · 三、 · P1)
@@ -22,7 +28,7 @@
 //   ![caption](path) alone on a line embeds that image in the page (a local file, relative to the source, becomes a
 //     data URI; images on consecutive lines sit side by side); its anchor is 4.1-f2.
 //   inline: `code`, **bold**, [label](href); a repo path links under --repo-url, otherwise it shows as code; an href
-//     starting with ./ is a file published with the page (the artifact's own files) and links as it is.
+//     starting with ./ is a file published with the page (the artifact's own files) and opens in the same frame.
 //
 // Template placeholders: {title} {source} {date} {toc} {lead} {body}.
 import fs from 'node:fs';
@@ -81,6 +87,8 @@ export function renderReport(source, { repoUrl = '', baseDir = process.cwd() } =
     const stats = { sections: 0, subsections: 0, items: 0, code: 0, tables: 0, images: 0, imageBytes: 0, folds: 0 };
     Object.assign(stats, { foldedImages: 0, visibleChars: 0, foldedChars: 0 });
     const warnings = [];
+    // the files published with the report that it links to (./path), each with the label of its first link
+    const files = new Map();
     // what the open folds hold, for the counts on their lines
     const held = (key, n = 1) => {
         for (const box of state.folds) box[key] = (box[key] || 0) + n;
@@ -101,8 +109,13 @@ export function renderReport(source, { repoUrl = '', baseDir = process.cwd() } =
         const link = (label, href) => {
             const outside = /^[a-z][\w+.-]*:/i.test(href);
             if (href.startsWith('#')) return `<a href="${esc(href)}">${label}</a>`;
-            // ./path: a file published with this page (the same artifact's files, e.g. a clickable draft)
-            if (href.startsWith('./')) return `<a href="${esc(href)}" target="_blank" rel="noopener">${label}</a>`;
+            // ./path: a file published with this page (the same artifact's files, e.g. a clickable draft). It opens in
+            // the same frame: claude.ai opens a new-tab link outside its viewer, away from the report and its database
+            if (href.startsWith('./')) {
+                const file = href.slice(2).split(/[#?]/)[0];
+                if (!files.has(file)) files.set(file, unesc(restore(label).replace(/<[^>]+>/g, '')).trim());
+                return `<a href="${esc(href)}">${label}</a>`;
+            }
             if (outside || base) {
                 const url = outside ? href : base + href.replace(/^\.?\//, '');
                 return `<a href="${esc(url)}" target="_blank" rel="noopener">${label}</a>`;
@@ -461,7 +474,7 @@ export function renderReport(source, { repoUrl = '', baseDir = process.cwd() } =
     const body = parse(lines, true);
     // what shows before anything is opened: the summary and the body, less what the folds hold
     stats.visibleChars = textLength((state.lead || '') + body) - stats.foldedChars;
-    return { title, toc: tocHtml(toc), entries: toc.length, lead: state.lead || '', body, stats, warnings };
+    return { title, toc: tocHtml(toc), entries: toc.length, lead: state.lead || '', body, stats, warnings, files };
 }
 
 // the contents: ## entries, each with its ### entries nested
@@ -487,8 +500,11 @@ function tocHtml(toc) {
     return out.join('');
 }
 
-/** The finished page: `markdown` rendered into `template`, with the annotation layer inlined. */
-export function buildReport(markdown, { title, source = '', template, repoUrl, baseDir } = {}) {
+/**
+ * The finished page: `markdown` rendered into `template`, with the annotation layer inlined; `attach` lists the
+ * report's own pages as [{ as: 'comps/a.html', html }], returned as `pages` ready to publish beside it.
+ */
+export function buildReport(markdown, { title, source = '', template, repoUrl, baseDir, attach = [] } = {}) {
     const report = renderReport(markdown, { repoUrl, baseDir });
     const shell = template ?? fs.readFileSync(path.join(here, 'report-template.html'), 'utf8');
     const now = new Date();
@@ -506,33 +522,82 @@ export function buildReport(markdown, { title, source = '', template, repoUrl, b
     };
     // one pass, so text inside the report that looks like a placeholder stays as written
     const page = shell.replace(/\{(title|source|date|toc|lead|body)\}/g, (_, key) => values[key]);
-    return { html: inlineAnnotate(page, { source }), report };
+    // every page of the report names it by this title: on claude.ai the report's own <title> follows the artifact's
+    // name, which may differ, so the layer is told it rather than reading it from the page
+    const named = unesc(values.title);
+    const pages = attachPages(attach, { report, source, title: named });
+    return { html: inlineAnnotate(page, { source, title: named }), report, pages };
+}
+
+// what a page published beside the report needs to stand on its own
+const PAGE_NEEDS = [
+    [/^\s*<!doctype html/i, '<!doctype html>'],
+    [/<meta[^>]+charset/i, 'charset meta'],
+    [/<meta[^>]+name=["']?viewport/i, 'viewport meta']
+];
+
+// The report's own pages: each gets the layer as one of them (same source and title, its path and link label, the
+// way home), and what would break it is a warning.
+function attachPages(attach, { report, source, title }) {
+    const given = new Set();
+    const pages = attach.map(({ as, html }) => {
+        const at = as.replace(/\\/g, '/').replace(/^\.?\//, '');
+        given.add(at);
+        if (!report.files.has(at)) report.warnings.push(`--attach ${at}: nothing in the report links to ./${at}`);
+        for (const [need, what] of PAGE_NEEDS)
+            if (!need.test(html)) report.warnings.push(`--attach ${at}: the page has no ${what}`);
+        const home = path.posix.relative(path.posix.dirname(at), 'index.html');
+        const pageName = report.files.get(at) || path.posix.basename(at).replace(/\.html?$/i, '');
+        return { as: at, html: inlineAnnotate(html, { source, page: at, pageName, home, title }) };
+    });
+    for (const file of report.files.keys())
+        if (/\.html?$/i.test(file) && !given.has(file))
+            report.warnings.push(
+                `./${file} is linked but not given with --attach: it would open without the report's notes or a way back`
+            );
+    return pages;
 }
 
 const real = (file) => fs.realpathSync(path.resolve(file));
 if (process.argv[1] && real(process.argv[1]) === real(fileURLToPath(import.meta.url))) {
     const [files, options] = [[], {}];
     const flags = { '--title': 'title', '--source': 'source', '--template': 'template', '--repo-url': 'repoUrl' };
+    const attach = [];
     for (let i = 2; i < process.argv.length; i++) {
         const arg = process.argv[i];
-        if (flags[arg] && i + 1 < process.argv.length) options[flags[arg]] = process.argv[++i];
+        if (arg === '--attach' && i + 1 < process.argv.length) {
+            const [as, ...rest] = process.argv[++i].split('=');
+            attach.push({ as, file: rest.join('=') });
+        } else if (flags[arg] && i + 1 < process.argv.length) options[flags[arg]] = process.argv[++i];
         else files.push(arg);
     }
     if (files.length !== 2) {
         process.stderr.write(
-            'usage: node build-report.mjs <src.md> <out.html> --title "…" --source "<repo path>" [--template <file>] [--repo-url <base>]\n'
+            'usage: node build-report.mjs <src.md> <out.html> --title "…" --source "<repo path>" [--template <file>] [--repo-url <base>] [--attach <path>=<file> …]\n'
         );
         process.exit(1);
     }
     if (options.template) options.template = fs.readFileSync(options.template, 'utf8');
     options.baseDir = path.dirname(path.resolve(files[0]));
-    const { html, report } = buildReport(fs.readFileSync(files[0], 'utf8'), options);
+    options.attach = attach.map(({ as, file }) => ({ as, html: fs.readFileSync(file, 'utf8') }));
+    const { html, report, pages } = buildReport(fs.readFileSync(files[0], 'utf8'), options);
+    // the pages' way home is index.html, the name the artifact serves its page under
+    if (pages.length && path.basename(files[1]) !== 'index.html')
+        report.warnings.push(
+            `the report is written as ${path.basename(files[1])}; with --attach name it index.html, which the pages link back to`
+        );
     for (const warning of report.warnings) process.stderr.write(`warning: ${warning}\n`);
     // an artifact page holds at most 16 MB; past a few MB of pictures it is slow on a phone anyway
     if (report.stats.imageBytes > 8e6)
         process.stderr.write(`warning: ${(report.stats.imageBytes / 1e6).toFixed(1)} MB of images; use smaller JPEGs\n`);
     fs.mkdirSync(path.dirname(path.resolve(files[1])), { recursive: true });
     fs.writeFileSync(files[1], html);
+    for (const p of pages) {
+        const to = path.join(path.dirname(path.resolve(files[1])), p.as);
+        fs.mkdirSync(path.dirname(to), { recursive: true });
+        fs.writeFileSync(to, p.html);
+    }
     const summary = { page: path.resolve(files[1]), bytes: Buffer.byteLength(html), contents: report.entries };
+    if (pages.length) summary.attached = pages.map((p) => p.as);
     process.stdout.write(`${JSON.stringify({ ...summary, ...report.stats })}\n`);
 }

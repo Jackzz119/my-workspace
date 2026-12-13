@@ -12,12 +12,19 @@
 // closed <details> (a report's fold) shows its number on that fold's summary line, and a jump to it, from the list or
 // from a find hit, opens the fold first. After a jump, by a link within the page or from the list, 返回原位 over the
 // dock takes the reader back to where they were.
+// One report is one scope: a page published with the report as one of its files (a clickable draft, data-page set)
+// keeps its notes with the report's, under the report's source, each marked with the page it was written on. Every
+// page lists them all; a note from another page shows that page's name and opens it. Such a page carries a fixed
+// 回到报告 link to the report (data-home).
 (() => {
     'use strict';
     if (window.__annotate) return;
     const tag = document.currentScript || document.querySelector('script[data-annotate]');
     const opt = (name, fallback) => (tag && tag.getAttribute('data-' + name)) || fallback;
     const cfg = { source: opt('source', ''), label: opt('label', '批注') };
+    // page: this file's path in the artifact ('' for the report itself); home: the report, relative to this page
+    Object.assign(cfg, { page: opt('page', ''), pname: opt('page-name', ''), home: opt('home', '') });
+    cfg.title = opt('title', ''); // the report's title, on its other pages
     const HEADS = 'h2,h3,h4,h5,h6'; // the h1 is the page title
     const BLOCK = `[data-anchor],figure,img,video,svg,tr,li,p,pre,blockquote,h1,${HEADS}`;
     const CARD = /(^|\s)[\w-]*(card|decision|item)(\s|$)/i;
@@ -60,6 +67,9 @@ ${HITS_DARK(':root[data-theme=dark]')}
 .ann-btn{display:inline-flex;align-items:center;gap:6px;min-height:40px;padding:0 16px;border-radius:22px;font-weight:600}
 .ann-dock .ann-btn{min-width:44px;min-height:44px}
 .ann-back{position:fixed;right:max(14px,env(safe-area-inset-right));bottom:calc(var(--ann-b) + 56px);min-height:44px;padding:0 16px 0 13px}
+.ann-home{position:fixed;top:50%;left:env(safe-area-inset-left);translate:0 -50%;min-height:44px;padding:0 12px 0 9px;
+border-left:0;border-radius:0 22px 22px 0;font-size:13px;text-decoration:none;opacity:.94;box-shadow:var(--ann-sh)}
+.ann-home::before{content:"←";font-weight:700}
 .ann-back::before{content:"";width:18px;height:18px;background:currentColor;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7.5 4 3.5 8l4 4M4 8h7.5a4.5 4.5 0 0 1 0 9H8'/%3E%3C/svg%3E") center/contain no-repeat}
 .ann-copy{gap:0}
 .ann-seek{justify-content:center;padding:0}
@@ -212,6 +222,15 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
     // a note says something, in words or in pictures
     const kept = (n) => !!(n && n.id && (n.note || (Array.isArray(n.imgs) && n.imgs.length)));
     const tidy = (n) => ({ ...n, kind: /^[ten]$/.test(n.kind) ? n.kind : 'e', loc: n.loc || '', note: n.note || '' });
+    // the report's pages: a note written on this page, the name of the page a note was written on ('' for the report)
+    const ours = (n) => (n.page || '') === cfg.page;
+    const pageOf = (n) => (n.page ? n.pname || n.page : '');
+    const reportTitle = () => cfg.title || squash(document.title);
+    // a note's page, from this one: the report's folder is where home points (or here, on the report)
+    const pageUrl = (n) => {
+        const report = new URL(cfg.home || location.href, location.href);
+        return n.page ? new URL(n.page, report) : report;
+    };
     // The list's order is each note's `pos`, a number on the scale of the time it was written (ms since 1970): a note
     // from before there was an order has none and stands at its `at`, a new one goes after all the others, and a
     // moved one takes the midpoint of its new neighbours, so a move writes that note alone.
@@ -232,8 +251,9 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
     // handling the round) and goes here too, while one written before the database answered is sent up.
     const CLOUD = 'annotations';
     const fields = (n) => {
-        const doc = { source: cfg.source, title: squash(document.title), at: n.at, kind: n.kind, loc: n.loc };
+        const doc = { source: cfg.source, title: reportTitle(), at: n.at, kind: n.kind, loc: n.loc };
         Object.assign(doc, { quote: n.quote, note: n.note });
+        if (n.page) Object.assign(doc, { page: n.page, pname: n.pname || n.page });
         if (n.kind !== 'n' && n.path) Object.assign(doc, { path: n.path, off: n.off || 0 });
         if (n.imgs && n.imgs.length) doc.imgs = n.imgs;
         if (Number.isFinite(n.pos)) doc.pos = n.pos;
@@ -336,6 +356,7 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
                 save();
                 paint();
                 redraw();
+                wanted();
             },
             () => {} // a lost connection keeps what is here; the cache still holds it
         );
@@ -347,12 +368,17 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
         '按功能 / 模块归类回复（不按批注先后）：每个模块一节，写涉及的批注编号 → 结论与处理 → 改动与证据；沿用并合并上一轮报告已有的模块分区；每条批注都归进一个模块，一条不漏。';
     const exportText = () => {
         const items = S.notes.map((n, i) => {
+            // a note from one of the report's other pages names that page first: [A 方案 · 2.1]
+            const p = pageOf(n);
             const at =
-                n.kind === 'n' ? '[留言]' : (n.loc ? `[${n.loc}]` : '') + (n.quote ? `「${clip(n.quote, 100)}」` : '');
+                n.kind === 'n'
+                    ? `[留言${p ? ` · ${p}` : ''}]`
+                    : (n.loc || p ? `[${[p, n.loc].filter(Boolean).join(' · ')}]` : '') +
+                      (n.quote ? `「${clip(n.quote, 100)}」` : '');
             const imgs = n.imgs && n.imgs.length ? `\n附图 ${n.imgs.length} 张（报告里的资源 id）：${n.imgs.join(' ')}` : '';
             return `${i + 1}. ${at || '[页面]'}${n.note ? '\n' + n.note : ''}${imgs}`;
         });
-        const title = squash(document.title) || '无标题';
+        const title = reportTitle() || '无标题';
         const head = `批注｜${title}${cfg.source ? `（${cfg.source}）` : ''}\n${REPLY}`;
         return `${head}\n\n${items.join('\n\n')}\n`;
     };
@@ -522,6 +548,7 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
     const markOf = (n) => {
         let m = S.marks.get(n.id);
         if (m && m.el.isConnected && (!m.range || m.range.startContainer.isConnected)) return m;
+        if (!ours(n)) return { el: null, range: null }; // written on another of the report's pages
         const el = n.kind !== 'n' && attempt(() => document.querySelector(n.path), null);
         const range =
             n.kind === 't' && ((el && findText(el, n.quote, n.off || 0)) || findText(document.body, n.quote, 0));
@@ -674,6 +701,8 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
         if (to) leaveFrom(a, to, true);
     };
     const jump = (n) => {
+        // on another of the report's pages: open it there, where the note's place is looked up (jumpTo)
+        if (!ours(n)) return void (location.href = pageUrl(n).href.split('#')[0] + '#ann-' + n.id);
         const m = markOf(n);
         const node = m.range && m.range.startContainer;
         const el = (node && (node.nodeType === 1 ? node : node.parentElement)) || m.el;
@@ -928,6 +957,7 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
         // last in the list, whatever order the others were put in
         const pos = Math.max(now, ...S.notes.map((x) => rank(x) + 1));
         const n = { id, at, pos, kind: t.kind, loc: t.loc || '', quote: t.quote || '', note };
+        if (cfg.page) Object.assign(n, { page: cfg.page, pname: cfg.pname || cfg.page });
         if (imgs && imgs.length) n.imgs = imgs;
         if (t.kind !== 'n') Object.assign(n, { path: t.path, off: t.off });
         if (t.el) S.marks.set(id, { el: t.el, range: t.range || null });
@@ -1076,10 +1106,12 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
             li.dataset.id = n.id;
             const parts = '.ann-meta .ann-loc .ann-jump .ann-quote .ann-note .ann-imgs';
             const [meta, where, jumper, quote, text, imgs] = $(li, parts);
-            where.textContent = `${i + 1} · ${n.kind === 'n' ? '留言' : n.loc || '页面'}`;
+            const p = pageOf(n) || (cfg.page ? '报告' : '');
+            where.textContent = `${i + 1} · ${p ? p + ' · ' : ''}${n.kind === 'n' ? '留言' : n.loc || '页面'}`;
             if (n.kind === 'n' || !n.quote) jumper.remove();
             else {
                 jumper.onclick = () => jump(n);
+                if (!ours(n)) jumper.title = `打开「${p || '报告'}」看原处`;
                 quote.textContent = `「${n.quote}」`;
             }
             Object.assign(text, { textContent: n.note, hidden: !n.note });
@@ -1306,17 +1338,32 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
         ring.hidden = !el;
     };
     const hideChip = () => (chip.hidden = true);
-    // above the selection; below it on touch, where the system menu sits
+    // Where 批注这段 goes beside a selection. The claude.ai viewer (2026-12-13, seen in Chrome) puts a Comment button of
+    // its own over a selection in an artifact: about 110×36 px, centred on the selection, 8–9 px above it; with too
+    // little room above (the selection's top under ~45 px from the frame's top) it flips below, as far under it. A tap
+    // meant for ours used to land on it. So ours goes under the selection, lined up with where it starts, and further
+    // down, past the Comment button, when that one has flipped below; with no room below it goes above, past the
+    // Comment button again. On touch the gap is wider, clear of the selection handles. Measured values: host*.
+    const CHIP_AT = { align: 'start', gap: 10, touchGap: 30, hostH: 36, hostGap: 9, hostFlip: 64 };
     const showChip = (s) => {
         const touch = S.pointer ? S.pointer !== 'mouse' : matchMedia('(pointer: coarse)').matches;
         const rects = s.range.getClientRects();
-        const r = touch ? rects[rects.length - 1] : s.range.getBoundingClientRect();
+        const box = s.range.getBoundingClientRect();
+        const r = touch ? rects[rects.length - 1] : box;
         if (!r) return hideChip();
         chip.hidden = !(S.sel = s);
         const [o, w, h] = [root.getBoundingClientRect(), chip.offsetWidth, chip.offsetHeight];
-        let y = touch ? r.bottom + 28 : r.top - h - 8;
-        if (y < 8 || y + h > innerHeight - 8) y = touch ? r.top - h - 40 : r.bottom + 8;
-        const x = Math.min(Math.max(8, touch ? r.right - w / 2 : r.left + (r.width - w) / 2), innerWidth - w - 8);
+        const gap = touch ? CHIP_AT.touchGap : CHIP_AT.gap;
+        const host = CHIP_AT.hostH + CHIP_AT.hostGap;
+        // the viewer's button is below the selection when there is no room for it above (a margin over the measured
+        // ~45 px: under it, ours is a little lower than it need be, never under that button)
+        const hostBelow = box.top < CHIP_AT.hostFlip;
+        let y = r.bottom + gap + (hostBelow ? host : 0);
+        if (y + h > innerHeight - 8) y = box.top - h - gap - (hostBelow ? 0 : host);
+        // on touch the height is the last line's (r), the left edge where the selection starts
+        const start = touch ? rects[0].left : r.left;
+        const at = { start, center: r.left + (r.width - w) / 2, end: r.right - w }[CHIP_AT.align];
+        const x = Math.min(Math.max(8, at), innerWidth - w - 8);
         place(chip, x - o.left, y - o.top);
     };
     const setPicking = (on) => {
@@ -1599,7 +1646,8 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
     const start = () => {
         // annotate2: notes the browser-only layer kept for a page that is now republished were handled from the
         // copied list already; under a new key they are not sent up into the database as if they were new
-        S.key = `annotate2:${cfg.source || location.pathname}|${squash(document.title)}`;
+        // the report's pages share one key: its source and its title
+        S.key = `annotate2:${cfg.source || location.pathname}|${reportTitle()}`;
         S.notes = load();
         const probe = S.key + ':probe';
         S.volatile = !attempt(() => (localStorage.setItem(probe, 1), localStorage.removeItem(probe), 1));
@@ -1659,6 +1707,14 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
         // keys pressed inside the layer stay there: the page's own shortcuts never see them
         for (const type of ['keydown', 'keypress', 'keyup'])
             root.addEventListener(type, (e) => (e.stopPropagation(), type === 'keydown' && onKey(e)));
+        // one of the report's pages: a fixed way back to the report, a plain link in the same frame. It is a tab on the
+        // left edge halfway down, over content that scrolls: a draft's own controls sit in its top bar and at its foot
+        if (cfg.home) {
+            const home = make('<a class="ann-btn ann-home">回到报告</a>');
+            home.href = cfg.home;
+            home.setAttribute('aria-label', `回到报告「${reportTitle()}」`);
+            root.prepend(home);
+        }
         document.body.append(root);
 
         const passive = { capture: true, passive: true };
@@ -1696,6 +1752,22 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
         if (window.ResizeObserver) new ResizeObserver(later).observe(document.body);
         paint();
         connect();
+        jumpTo();
+    };
+    // opened from another page's list (#ann-<id>): go to that note once it is known here, from the cache or the
+    // database; the hash is taken off so a reload stays where the reader is
+    const jumpTo = () => {
+        const id = (/^#ann-([\w-]+)$/.exec(location.hash) || [])[1];
+        if (!id) return;
+        attempt(() => history.replaceState(null, '', location.href.split('#')[0]));
+        S.want = id;
+        wanted();
+    };
+    const wanted = () => {
+        const n = S.want && S.notes.find((x) => x.id === S.want);
+        if (!n || !ours(n)) return;
+        S.want = null;
+        setTimeout(() => jump(n), 60);
     };
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true });
     else start();
