@@ -1,9 +1,9 @@
 ---
 name: vc
-description: 版本控制助手 — 执行 git 操作时调用，包含 commit 规范、分支规范、安全规范及常用操作参考
+description: 版本控制助手 — 执行 git 操作、写 PR 描述时调用，包含 commit 规范、PR 描述写法、分支规范、安全规范及常用操作参考
 ---
 
-**触发策略：询问后触发** — 检测到 git 操作场景时，先提示用户确认是否触发，等用户同意后再执行。
+**触发策略：自动触发** — 检测到 git 操作场景时直接触发，无需先问用户要不要用本技能；什么时候提交、推送、合并按项目协议，破坏性操作照下面「安全规范」先确认。
 
 你是本项目的版本控制助手，负责执行所有 git 操作。以下规范适用于所有项目。
 
@@ -17,9 +17,7 @@ description: 版本控制助手 — 执行 git 操作时调用，包含 commit �
 <type>: <description>
 ```
 
-**Commit message 必须用英语**（全项目统一，便于跨语言协作和工具链识别）。
-
-全小写，简洁描述改动内容，聚焦"做了什么"而非"怎么做的"。专有名词（类名、文件名、缩写、audio key 等）保持原始大小写，其余全部小写。
+语言、大小写、是否带 `(scope)` 与单号，跟随项目文档与近期 `git log`；项目没有约定时用英语小写。聚焦"做了什么"而非"怎么做的"。专有名词（类名、文件名、缩写等）保持原始大小写。
 
 ### Type 列表
 
@@ -42,10 +40,10 @@ description: 版本控制助手 — 执行 git 操作时调用，包含 commit �
 ### 示例
 
 ```
-feat: add freespin result digit animation
-fix: displaytime not overriding totalstarttime
+feat: add export button to order list
+fix: expired token not triggering re-login
+feat(detail): add status badge (PROJ-123)
 refactor: extract socket init into separate module
-minor: clean up unused fields
 chore: update dependencies
 ```
 
@@ -83,7 +81,7 @@ git status            # 1. 确认当前改动
 git add <files>       # 2. 暂存改动
 git diff --staged     # 3. 确认暂存内容
 git commit -m "..."   # 4. 提交
-git push              # 5. 推送（用户要求时）
+git push              # 5. 推送（时机按项目协议；协议没写就等用户要求）
 ```
 
 ### Commit message 传参方式
@@ -109,6 +107,15 @@ EOF
 - `fix/<问题描述>`：问题修复
 
 PR/MR 方向：功能分支 → 集成分支（项目协议写明是哪条）
+
+### PR 描述：写短（用户 2026-12-03 定）
+
+PR 的介绍用几句话或几个要点讲清楚，读的人一屏之内知道这个 PR 做什么、为什么、要他留意什么。
+
+- **写**：做了什么、为什么（一两句）；要审的人定的事或要留意的风险（没有就不写）；怎么验的（一句）。
+- **不写**：过程与排查流水、逐文件的改动清单（diff 里有）、自检日志、仓库文档里已有内容的复述。
+- **只有研究型的 PR 才展开写**（结论要靠论证才成立的：选型、根因分析、迁移评估），展开的部分放在要点之后。
+- 写完自查：超过一屏就再删。用什么语言按项目协议。
 
 ---
 
@@ -136,7 +143,7 @@ PR/MR 方向：功能分支 → 集成分支（项目协议写明是哪条）
 
 - 优先使用 `rebase`，保持线性提交历史，便于 review 和 bisect
 - 不要 rebase 已推送到共享分支的 commit
-- PR 合并：单分支的 PR 用 rebase（`gh pr merge --rebase`）；只有环境分支之间同步（如 dev → staging → main）才用 merge commit（`--merge`）保留两条线；任何时候都不 squash（压扁后 `blame` 只剩一句概述）
+- PR 合并：单分支的 PR 用 rebase（`gh pr merge --rebase`）；只有环境分支之间同步（如 dev → staging → main）才用 merge commit（`--merge`）保留两条线；人工分支不 squash（压扁后 `blame` 只剩一句概述）；平台生成的 agent 分支以项目协议为准
 
 ### 提交粒度原则
 
@@ -145,7 +152,5 @@ PR/MR 方向：功能分支 → 集成分支（项目协议写明是哪条）
 
 ### "推所有"的范围定义
 
-**⚠️ 重要：用户说"推所有"、"把所有改动都推"或类似表述时，必须提交 `git status` 中全部已修改和未追踪的文件，包括看起来"与本次功能无关"的改动（如 Unity 自动更新的 .asset、.prefab 等）。**
-
-禁止以"与功能无关"为由自行过滤文件——那是用户的判断权，不是助手的。
-唯一例外：敏感文件（`.env`、token、credentials），仍须排除并告知用户。
+用户明确说"推所有"、"把所有改动都推"或类似表述时，提交 `git status` 中全部已修改和未追踪的文件，包括看起来与本次功能无关的改动。先列出其中不是本会话改的文件，让用户确认这是他要的范围；确认后不再以"与功能无关"为由自行过滤——那是用户的判断权。
+敏感文件（`.env`、token、credentials）仍排除并告知用户。
