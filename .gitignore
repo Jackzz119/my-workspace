@@ -9,3 +9,5 @@ node_modules/
 # agent 技能目录是指向 ai/jaSkills 的链接；链接在 git 眼里不是目录，所以不带结尾的 /
 /.claude/skills
 /.agents/skills
+# Codex 钩子配置是 shelf 植入的本机文件（和 lovelei 一样不入库），shelf sync 缺了会补回
+.codex/
