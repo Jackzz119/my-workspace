@@ -4,74 +4,74 @@
   "skills": {},
   "shelf": {
     "agents/claude/CLAUDE.md": {
-      "sourceCommit": "760cef658044982044b0229bc09fe84a48525f6f",
-      "contentHash": "sha256:1f97261d9936bea54999f01c0dd92f81c35998432c8d065755a8d8407ccb5ebd",
-      "pulledAt": "2026-10-19",
+      "sourceCommit": "75c32647dfc7810804032b6e52dd3432e6a5d426",
+      "contentHash": "sha256:9162faa4d85b5ebc1e792f841929664d87dba3ef5f17ef99718c8432a8fe7318",
+      "pulledAt": "2026-12-13",
       "localPath": "ai/jaAgents/CLAUDE.md",
       "mirror": "CLAUDE.md",
       "fromTemplate": true
     },
     "agents/codex/AGENTS.md": {
-      "sourceCommit": "0d5cb6e08cbe5dbe74371986a64100bb850f0805",
-      "contentHash": "sha256:121eb732b9e20ddb743db67e072d79f5a9bb61445a4b48fc28d6415bb924c2db",
-      "pulledAt": "2026-10-19",
+      "sourceCommit": "75c32647dfc7810804032b6e52dd3432e6a5d426",
+      "contentHash": "sha256:030798fd81007974029b430c048e21d278fde01e362616cae2d3ac76d0bdf56c",
+      "pulledAt": "2026-12-13",
       "localPath": "ai/jaAgents/AGENTS.md",
       "mirror": "AGENTS.md",
       "fromTemplate": true
     },
     "agents/multica/MULTICA.md": {
-      "sourceCommit": "80fc91c60558666e248b06ed628157e143cc7154",
-      "contentHash": "sha256:969caf9a20f6a26312adb830586a86854666ea223a756d2fee8e56102e6c9300",
-      "pulledAt": "2026-10-19",
+      "sourceCommit": "75c32647dfc7810804032b6e52dd3432e6a5d426",
+      "contentHash": "sha256:51b77fa9b5d97373db2f519f59a7de7152616f71af8d4abbced0cfdcb6c2ee64",
+      "pulledAt": "2026-12-13",
       "localPath": "ai/jaAgents/MULTICA.md",
       "fromTemplate": true
     },
     "skills/_common/annotated-report": {
-      "sourceCommit": "80fc91c60558666e248b06ed628157e143cc7154",
-      "contentHash": "sha256:d658792e80994b53be6227f111843e4c5994089c4aa422571eb6dd8c5766f1a2",
-      "pulledAt": "2026-10-19",
+      "sourceCommit": "75c32647dfc7810804032b6e52dd3432e6a5d426",
+      "contentHash": "sha256:42bd4017ab6bf5786fc7d6295b3543fa537cbbaa93f0f625d65b3901320ea2c4",
+      "pulledAt": "2026-12-13",
       "localPath": "ai/jaSkills/annotated-report",
       "fromTemplate": true
     },
     "skills/_common/codex-visual": {
-      "sourceCommit": "80fc91c60558666e248b06ed628157e143cc7154",
-      "contentHash": "sha256:acee80d827e1ed79c25310974190b76d08a2ecba0ebb72911ba0865d9a551c1e",
-      "pulledAt": "2026-10-19",
+      "sourceCommit": "75c32647dfc7810804032b6e52dd3432e6a5d426",
+      "contentHash": "sha256:fc8a014b29d39cdc820f4ac0e5ff3067e1ed7301803b7c700f96f8d718e86d18",
+      "pulledAt": "2026-12-13",
       "localPath": "ai/jaSkills/codex-visual",
       "fromTemplate": true
     },
     "skills/_common/logman": {
-      "sourceCommit": "80fc91c60558666e248b06ed628157e143cc7154",
-      "contentHash": "sha256:e195d8a205ea6850b517bebf19a35652f737716c305fb05594199c5228ee4738",
-      "pulledAt": "2026-10-19",
+      "sourceCommit": "75c32647dfc7810804032b6e52dd3432e6a5d426",
+      "contentHash": "sha256:02182939933157b10c84ff792a5ffd399e10d86ff3c94ca858d337191644cd1e",
+      "pulledAt": "2026-12-13",
       "localPath": "ai/jaSkills/logman",
       "fromTemplate": true
     },
     "skills/_common/monet": {
-      "sourceCommit": "80fc91c60558666e248b06ed628157e143cc7154",
-      "contentHash": "sha256:23f21ba5ac74cb182da0bff583ba449115850b4ec2dfae480acb872e63318931",
-      "pulledAt": "2026-10-19",
+      "sourceCommit": "75c32647dfc7810804032b6e52dd3432e6a5d426",
+      "contentHash": "sha256:6b5484badf220c55fad5700c35fd2a2ddb63bd3334ee3a79ef18054e2421b7aa",
+      "pulledAt": "2026-12-13",
       "localPath": "ai/jaSkills/monet",
       "fromTemplate": true
     },
     "skills/_common/ui-tailor": {
-      "sourceCommit": "80fc91c60558666e248b06ed628157e143cc7154",
-      "contentHash": "sha256:b75f23e78fc82bef2e1fa057e4a8025df3474922c73b600f9d4707eea49a91c7",
-      "pulledAt": "2026-10-19",
+      "sourceCommit": "75c32647dfc7810804032b6e52dd3432e6a5d426",
+      "contentHash": "sha256:4b7b23ca9c47b989ed772df9a8befb31d56f1ac99488b965b7ac3ab224731811",
+      "pulledAt": "2026-12-13",
       "localPath": "ai/jaSkills/ui-tailor",
       "fromTemplate": true
     },
     "skills/_common/vc": {
-      "sourceCommit": "80fc91c60558666e248b06ed628157e143cc7154",
-      "contentHash": "sha256:e3cb54d4ebcdf2687cbdd06e4f846ac6309ab0e21ce1849f4b57b4273f14da01",
-      "pulledAt": "2026-10-19",
+      "sourceCommit": "75c32647dfc7810804032b6e52dd3432e6a5d426",
+      "contentHash": "sha256:82fd8b453abec607a0c7ba7e22734ae22465df95a2418674af127693c11bc307",
+      "pulledAt": "2026-12-13",
       "localPath": "ai/jaSkills/vc",
       "fromTemplate": true
     },
     "skills/project-audit": {
-      "sourceCommit": "80fc91c60558666e248b06ed628157e143cc7154",
-      "contentHash": "sha256:8afc5937e2988a03e547b955945c45ca3e4f773073680023f5e548288bc65683",
-      "pulledAt": "2026-10-19",
+      "sourceCommit": "75c32647dfc7810804032b6e52dd3432e6a5d426",
+      "contentHash": "sha256:876180409c5563fffdff6868603fc6b6f1f34171be2ce678f202ef7de6392ba9",
+      "pulledAt": "2026-12-13",
       "localPath": "ai/jaSkills/project-audit",
       "fromTemplate": true
     },
@@ -84,16 +84,16 @@
       "fromTemplate": true
     },
     "templates/ai/files/ai/scripts/sync-worktree.sh": {
-      "sourceCommit": "80fc91c60558666e248b06ed628157e143cc7154",
-      "contentHash": "sha256:478077aa915ce93551b430d6af58defb95ee5328e062c495549700feadd6cf65",
-      "pulledAt": "2026-10-19",
+      "sourceCommit": "75c32647dfc7810804032b6e52dd3432e6a5d426",
+      "contentHash": "sha256:060d7c6f5bf1c3876e0e113c63fc69cdf9d81ca9a4fec338a4aa0c816baddec6",
+      "pulledAt": "2026-12-13",
       "localPath": "ai/scripts/sync-worktree.sh",
       "fromTemplate": true
     },
     "templates/ai/files/ai/scripts/bootstrap.sh": {
-      "sourceCommit": "80fc91c60558666e248b06ed628157e143cc7154",
-      "contentHash": "sha256:7699d218e54d4b2b15bbe6427685a07791e404916ca7b7698ef88891a2a58950",
-      "pulledAt": "2026-10-19",
+      "sourceCommit": "75c32647dfc7810804032b6e52dd3432e6a5d426",
+      "contentHash": "sha256:382478e631cf5a3cbe0b27ac0cf16f87bda07eab042f76e63cdee05c74402c97",
+      "pulledAt": "2026-12-13",
       "localPath": "ai/scripts/bootstrap.sh",
       "fromTemplate": true
     },
@@ -138,31 +138,141 @@
       "fromTemplate": true
     },
     "skills/_common/custom-skill": {
-      "sourceCommit": "ef6b722c5e189f7d88825f9c3b3238e4eee58646",
-      "contentHash": "sha256:c821d7b3202c2223670c464bcde4fb055c852a0d26f82d34996db6a61b6a8d95",
-      "pulledAt": "2026-10-19",
+      "sourceCommit": "75c32647dfc7810804032b6e52dd3432e6a5d426",
+      "contentHash": "sha256:855c40b9a60b4625165e3af34886cc06a01eed827d1629b97e1c9287bc261a65",
+      "pulledAt": "2026-12-13",
       "localPath": "ai/jaSkills/custom-skill",
       "fromTemplate": true
     },
     "skills/_common/feature": {
-      "sourceCommit": "80fc91c60558666e248b06ed628157e143cc7154",
-      "contentHash": "sha256:86e4a82beb09759e633260b7e7bec90c80b79d8e3fd9db2d930398bbc07ceaa2",
-      "pulledAt": "2026-10-19",
+      "sourceCommit": "75c32647dfc7810804032b6e52dd3432e6a5d426",
+      "contentHash": "sha256:05dde5db893ef213844c8a3fd82ae939f8a17a48c8420a49c4100bc079f764b4",
+      "pulledAt": "2026-12-13",
       "localPath": "ai/jaSkills/feature",
       "fromTemplate": true
     },
     "skills/_common/intj": {
-      "sourceCommit": "80fc91c60558666e248b06ed628157e143cc7154",
-      "contentHash": "sha256:22f4b5c1cdb175b4d17ae3845906450c2688d0d35d734bdc89d8c441811868e8",
-      "pulledAt": "2026-10-19",
+      "sourceCommit": "75c32647dfc7810804032b6e52dd3432e6a5d426",
+      "contentHash": "sha256:d65a5584d9ca73b4f9d5bbafd16019cc867a10d3e595618e04382a1ec5c3c1c0",
+      "pulledAt": "2026-12-13",
       "localPath": "ai/jaSkills/intj",
       "fromTemplate": true
     },
     "skills/_common/shelf-ops": {
-      "sourceCommit": "80fc91c60558666e248b06ed628157e143cc7154",
-      "contentHash": "sha256:5c8135a400d67206fdfd6e9f155d0c4ac2ed24c2209960dc23cf7e4c2787565d",
-      "pulledAt": "2026-10-19",
+      "sourceCommit": "75c32647dfc7810804032b6e52dd3432e6a5d426",
+      "contentHash": "sha256:63439881583f9dbcfec4e7efc46fa4759a29edee9b3beb617fef4ec959bd6705",
+      "pulledAt": "2026-12-13",
       "localPath": "ai/jaSkills/shelf-ops",
+      "fromTemplate": true
+    },
+    "skills/_common/meta": {
+      "sourceCommit": "75c32647dfc7810804032b6e52dd3432e6a5d426",
+      "contentHash": "sha256:519c8bf7c25073a121336292ee96c7ea7aed27cdb863322fb6e71c9e694dcbe3",
+      "pulledAt": "2026-12-13",
+      "localPath": "ai/jaSkills/meta",
+      "fromTemplate": true
+    },
+    "skills/_common/multica-cli": {
+      "sourceCommit": "75c32647dfc7810804032b6e52dd3432e6a5d426",
+      "contentHash": "sha256:9b2e6e86be3a6e3a07bd6e374459182cd7d13b72c1ee07da68151ed40331310c",
+      "pulledAt": "2026-12-13",
+      "localPath": "ai/jaSkills/multica-cli",
+      "fromTemplate": true
+    },
+    "skills/_common/visual-audit": {
+      "sourceCommit": "75c32647dfc7810804032b6e52dd3432e6a5d426",
+      "contentHash": "sha256:3027cf379b0a3c9c20e32d95c4f1f6e4f26b8808fdc1c1402a09c9c348558ac8",
+      "pulledAt": "2026-12-13",
+      "localPath": "ai/jaSkills/visual-audit",
+      "fromTemplate": true
+    },
+    "templates/ai/files/ai/scripts/protocol-mirror.sh": {
+      "sourceCommit": "75c32647dfc7810804032b6e52dd3432e6a5d426",
+      "contentHash": "sha256:2a8da9eff153bdaa5b770bae0aacf9b8754a828ed9f6d6cb18d4d8fd6e03ca16",
+      "pulledAt": "2026-12-13",
+      "localPath": "ai/scripts/protocol-mirror.sh",
+      "fromTemplate": true
+    },
+    "templates/ai/files/ai/scripts/session-start.sh": {
+      "sourceCommit": "75c32647dfc7810804032b6e52dd3432e6a5d426",
+      "contentHash": "sha256:e7a33a53b0fcd33635e7e966557c60adec74a3dd1dfb5130b32437dd99a12581",
+      "pulledAt": "2026-12-13",
+      "localPath": "ai/scripts/session-start.sh",
+      "fromTemplate": true
+    },
+    "templates/ai/files/ai/scripts/sync-main-checkout.sh": {
+      "sourceCommit": "75c32647dfc7810804032b6e52dd3432e6a5d426",
+      "contentHash": "sha256:baf2141c02cfa55cd44ef6ebe31bcaebf9dbed61cef1a9982960b629f3859f54",
+      "pulledAt": "2026-12-13",
+      "localPath": "ai/scripts/sync-main-checkout.sh",
+      "fromTemplate": true
+    },
+    "templates/ai/files/ai/scripts/lib/common.sh": {
+      "sourceCommit": "75c32647dfc7810804032b6e52dd3432e6a5d426",
+      "contentHash": "sha256:69d9af817e5adf5deede7421c9987bc6a8ff3cf9d3dd76c19244d41621917a34",
+      "pulledAt": "2026-12-13",
+      "localPath": "ai/scripts/lib/common.sh",
+      "fromTemplate": true
+    },
+    "templates/ai/files/ai/scripts/skills-link.sh": {
+      "sourceCommit": "75c32647dfc7810804032b6e52dd3432e6a5d426",
+      "contentHash": "sha256:26157ff536bdea6f7cde755aa013528d176f313e6d90b93b57eb63f05bb8bcae",
+      "pulledAt": "2026-12-13",
+      "localPath": "ai/scripts/skills-link.sh",
+      "fromTemplate": true
+    },
+    "templates/ai/files/ai/scripts/local-config.sh": {
+      "sourceCommit": "75c32647dfc7810804032b6e52dd3432e6a5d426",
+      "contentHash": "sha256:6ff175baced9effa88360ce34782357c585ed7c8da6d7c557beaa178220b72cf",
+      "pulledAt": "2026-12-13",
+      "localPath": "ai/scripts/local-config.sh",
+      "fromTemplate": true
+    },
+    "templates/ai/files/ai/scripts/shelf-step.sh": {
+      "sourceCommit": "75c32647dfc7810804032b6e52dd3432e6a5d426",
+      "contentHash": "sha256:4380d9c69eae6b9255511c503f169869a23e3ccc11e1b6e8aac8582bbba3a935",
+      "pulledAt": "2026-12-13",
+      "localPath": "ai/scripts/shelf-step.sh",
+      "fromTemplate": true
+    },
+    "templates/ai/files/ai/scripts/worktree.local.sh": {
+      "sourceCommit": "75c32647dfc7810804032b6e52dd3432e6a5d426",
+      "contentHash": "sha256:af4888c5d30e74515173cc6d59031591afb6ad359e2c2743ffceb0b058b79cf2",
+      "pulledAt": "2026-12-13",
+      "localPath": "ai/scripts/worktree.local.sh",
+      "planted": true,
+      "fromTemplate": true
+    },
+    "templates/ai/files/ai/DECISIONS.md": {
+      "sourceCommit": "75c32647dfc7810804032b6e52dd3432e6a5d426",
+      "contentHash": "sha256:06b43001908806da592e6db04283796dd2ee534a0231a42b2b1b769b6a2639d0",
+      "pulledAt": "2026-12-13",
+      "localPath": "ai/DECISIONS.md",
+      "planted": true,
+      "fromTemplate": true
+    },
+    "templates/ai/files/ai/PENDING-DECISIONS.md": {
+      "sourceCommit": "75c32647dfc7810804032b6e52dd3432e6a5d426",
+      "contentHash": "sha256:6bcdba24334f40a68e855a62be5dd744e90ff2f0f96fdb0eda20a47e3ed712e6",
+      "pulledAt": "2026-12-13",
+      "localPath": "ai/PENDING-DECISIONS.md",
+      "planted": true,
+      "fromTemplate": true
+    },
+    "templates/ai/files/ai/TODO-ARCHIVE.md": {
+      "sourceCommit": "75c32647dfc7810804032b6e52dd3432e6a5d426",
+      "contentHash": "sha256:68a72bb5601805f4a81943162aa3929fbcbe03c15b507902ae62b86af13d6c5b",
+      "pulledAt": "2026-12-13",
+      "localPath": "ai/TODO-ARCHIVE.md",
+      "planted": true,
+      "fromTemplate": true
+    },
+    "templates/ai/files/.codex/hooks.json": {
+      "sourceCommit": "75c32647dfc7810804032b6e52dd3432e6a5d426",
+      "contentHash": "sha256:44510efecb39fd577718d83c05185ea61001d7472fc16e16c69499804bbc7956",
+      "pulledAt": "2026-12-13",
+      "localPath": ".codex/hooks.json",
+      "planted": true,
       "fromTemplate": true
     }
   },
@@ -174,6 +284,6 @@
   ],
   "template": {
     "name": "ai",
-    "commit": "80fc91c60558666e248b06ed628157e143cc7154"
+    "commit": "75c32647dfc7810804032b6e52dd3432e6a5d426"
   }
 }
