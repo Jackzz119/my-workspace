@@ -1276,16 +1276,25 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
         const ta = make('<textarea class="ann-ta" rows="3" enterkeyhint="done" aria-label="改批注"></textarea>');
         const row = make('<div class="ann-row"></div>');
         const back = () => openDrawer(n.id);
-        const keep = () => {
-            if (!clean(ta.value) && !(n.imgs && n.imgs.length)) return ta.focus();
+        // writes what is in the box into the note; false when there is nothing to keep (an emptied note with no pictures)
+        const commit = () => {
+            if (!clean(ta.value) && !(n.imgs && n.imgs.length)) return false;
             // the list may have been read again from the database meanwhile: the note as it is now
             const cur = S.notes.find((x) => x.id === n.id) || n;
-            cur.note = clean(ta.value);
-            save();
-            send(cur);
+            if (cur.note !== clean(ta.value)) {
+                cur.note = clean(ta.value);
+                save();
+                send(cur);
+            }
+            return true;
+        };
+        const keep = () => {
+            if (!commit()) return ta.focus();
             back();
             toast('改好了');
         };
+        // 复制全部 while this note is open keeps it first (it used to copy the old text and then close the list, losing the edit)
+        ta.commit = commit;
         field(ta, keep, back).value = n.note;
         row.append(button('取消', 'ann-btn', back), button('保存', 'ann-btn ann-primary', keep));
         for (const b of li.querySelectorAll('.ann-meta button')) b.remove();
@@ -1310,7 +1319,16 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
         openDrawer();
     };
     // from the list, or from the dock without opening it (`manual` and `hint` not given)
-    const copy = async (manual, hint, text = exportText()) => {
+    const copy = async (manual, hint, text) => {
+        // a note still open for editing in the list is kept first, so what is copied is what is on screen
+        const open = S.panel && S.panel.querySelector('.ann-item .ann-ta');
+        if (open && open.commit && !open.commit()) {
+            open.focus();
+            if (hint) hint.textContent = '这条批注空着：写上内容或点取消，再复制';
+            else toast('有一条批注空着：写上内容或点取消，再复制');
+            return;
+        }
+        if (text == null) text = exportText();
         try {
             await navigator.clipboard.writeText(text);
             // copied: an open list has done its job, so it closes; a note being written stays
