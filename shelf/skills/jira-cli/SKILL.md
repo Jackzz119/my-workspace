@@ -4,8 +4,6 @@ description: Jira 读写守则与工作流挂点——任何要读或要动 Jira
 allowed-tools: Bash(jira:*), Bash(curl:*), Read
 ---
 
-**触发策略：自动触发**：任何要读或改 Jira 的时候，先读本文再动手。回复开头标 `**JIRA-CLI**`。
-
 本技能按项目选装（用 Jira 的项目才装，`shelf pull skills/jira-cli`），正文**不写任何项目数据**。项目键、状态与转移名、QA 是谁、reporter 是谁、哪些写操作已获常设授权，都在项目的 `<ai>/PROJECT.md`「Jira」节（下称「项目 Jira 节」）。项目没有这一节，就只读、不写，并提醒用户补。
 
 ---
@@ -21,7 +19,7 @@ CLI 用的是**用户本人的账号**：Jira 上的人分不清哪句是用户�
 | 改描述、补 AC、在单里 @ 人、建单、删单 | 无，一律不做 | 写成草稿交用户 |
 
 - 不算许可的：交付纪律说该转、PR 已合、DoD 打完勾、上一轮说过类似的话、别的单放行过。
-- 🔴 **QA 打回专用的转移（比如 `QA Failed`）我方永远不用**：那等于替 QA 写下一条「测试未通过」。要把单退回来，找用户。
+- **QA 打回专用的转移（比如 `QA Failed`）我方永远不用**：那等于替 QA 写下一条「测试未通过」。要把单退回来，找用户。
 - 单已在待测，但 AC 要等别的团队给数据才测得了：不是打回，走项目 Jira 节写的「阻塞」转移（比如 `Blocked`），许可同改状态；项目节没写阻塞转移就问用户。
 - 常设授权表外的单、或方向和表不一致的转移：先问。
 - 用户撤回常设授权（比如说「先不回写 Jira」）：立刻停用，表内的也停，直到用户重新开口；同时在项目 Jira 节注明撤回日期。
@@ -32,36 +30,22 @@ Multica issue 和 Jira ticket 的对应关系：issue 标题里的 `[<项目键>
 
 Jira 动作分两拨人做：**单张 issue 的 agent** 只管开工和写草稿；**留言和交 QA** 要等用户确认已经部署到测试环境、自己测过之后，由用户单独派一个「Jira 收尾」agent 一次处理一批。
 
-```mermaid
-flowchart LR
-  subgraph 单张 issue 的 agent
-    A[开工<br/>issue 转 in_progress] -->|J1| B[Jira → 开发中]
-    C[交付<br/>转 in_review 前] -->|J2| D[issue 内写<br/>Jira 留言草稿]
-  end
-  D -.-> E[用户部署到测试环境<br/>并测过]
-  subgraph Jira 收尾 agent（用户单独派，一批）
-    E --> F[汇总清单<br/>用户一次确认]
-    F -->|J3| G[发留言]
-    G -->|J4| H[转待测 + 指派 QA<br/>reporter 不动]
-  end
-```
-
 | 挂点 | 谁 · 什么时候 | 做什么 | 许可 |
 |---|---|---|---|
 | **J1 开工** | 单张 issue 的 agent，本 issue 第一次转 `in_progress` 时（读完检查点之后、动代码之前） | 把 ticket 转到项目 Jira 节写的「开发中」状态。已经是这个状态或更靠后的就不动；被 QA 打回后又回到开发中的，也不动 | 常设授权表 |
-| **J2 写草稿** | 单张 issue 的 agent，交付报告发出前 | 对照 PRD / Jira AC 写「Jira 留言草稿」（格式见下），作为交付报告里单独的一节。和 PRD 完全一致就写一句「与 PRD 一致，无需留言」。**不碰 Jira** | 不需要 |
+| **J2 写草稿** | 单张 issue 的 agent，交付报告发出前（issue 转 `in_review` 之前） | 对照 PRD / Jira AC 写「Jira 留言草稿」（格式见下），作为交付报告里单独的一节。和 PRD 完全一致就写一句「与 PRD 一致，无需留言」。**不碰 Jira** | 不需要 |
 | **J3 发留言 + J4 交 QA** | **Jira 收尾 agent**，用户确认部署、测完后单独派 | 见下「收尾批次」 | 用户派单就算 J4 的许可（只覆盖他点名的这一批）；J3 要用户在汇总清单里逐条点头 |
 
 单张 issue 的 agent **永远不做 J3 / J4**，哪怕用户在本 issue 里已经回了「草稿可以」：那只表示稿子定了，不表示环境好了。
-做完 J1，在本 run 那一条 issue 评论里写一行回执，比如 `J1 BOP-63 → In Progress ✓`。失败就贴错误摘要，不重试。
+做完 J1，在本 run 那一条 issue 评论里写一行回执，比如 `J1 BOP-63 → In Progress ✓`。失败就贴错误摘要，不重试（写操作失败时分不清落没落进去，重试可能转过头）。
 
 ### 收尾批次（Jira 收尾 agent 的流程）
 
 1. **定范围**：用户点名的 issue / Epic / ticket，加上部署的环境。没点名就先列候选：已合入该环境分支、对应 ticket 还没到「待测」的那些单。列出来问用户，不自己扩大范围。
 2. **汇总清单**：逐张取 issue 里最新的「Jira 留言草稿」（以用户在 issue 里给的改稿为准），排成一张表发给用户：ticket · 草稿全文（或「与 PRD 一致」）· 当前 Jira 状态 · 计划动作。草稿缺的标「缺草稿」，这一张不做，报给用户。
 3. **用户一次回复**：「全部可以」，或者逐条改稿 / 剔除。没点头的不发。
-4. **执行**：逐张做 J3（发定稿原文，一字不加；「与 PRD 一致」的跳过 J3），再做 J4（转待测、assignee 改成 QA）。🔴 **reporter 默认不动**：reporter 记的是谁提的单，改掉就丢了出处；只有项目 Jira 节写明「J4 改 reporter、改成谁」时才改。转之前先 `view` 看当前状态，已经到位的跳过。
-5. **回执**：结果写成一张表（ticket · J3 · J4 · 失败原因），发在这次收尾的 issue 里；单张失败不影响其余各张，也不重试第二次。
+4. **执行**：逐张做 J3（发定稿原文，一字不加；「与 PRD 一致」的跳过 J3），再做 J4（转待测、assignee 改成 QA）。**reporter 默认不动**：reporter 记的是谁提的单，改掉就丢了出处；只有项目 Jira 节写明「J4 改 reporter、改成谁」时才改。转之前先 `view` 看当前状态，已经到位的跳过。
+5. **回执**：结果写成一张表（ticket · J3 · J4 · 失败原因），发在这次收尾的 issue 里；单张失败不影响其余各张，也不重试第二次（重试可能重复落评论），留给用户看过再定。
 
 ### Jira 留言草稿格式（J2）
 
@@ -88,7 +72,7 @@ flowchart LR
 - 配置文件 `~/.config/.jira/.config.yml` 里**没有默认项目**：命令一律带 `-p <项目键>`，否则报「No result found … project ""」，看着像没有单。
 - `-q` 里别写 `ORDER BY`（会被拼进 project 子句，报 400）；排序用 `--order-by updated`。
 - REST 直调用 `curl -u "<login>:<token>"`。写成 `Authorization: Basic …` 会**伪装成 404**。REST v2 收纯文本，v3 要 ADF。
-- 人员字段要的是 **accountId**，不是显示名。先用 `jira user search "<名>"` 或 REST `/rest/api/2/user/search?query=` 查，查到的 id 记进项目 Jira 节，下次直接用。
+- 人员字段要的是 **accountId**，不是显示名。用 REST `/rest/api/2/user/search?query=<名>` 查（CLI 1.7.0 没有查人的子命令），查到的 id 记进项目 Jira 节，下次直接用。
 
 ## 四、操作配方
 
@@ -98,7 +82,7 @@ flowchart LR
 | 转状态 | `jira issue move <KEY> "<转移名>"` | 按**转移名**转，不是目标状态名；多跳的按项目 Jira 节的顺序逐跳。转之前先 `view` 看当前状态，已到位就不转 |
 | 改 assignee | `jira issue assign <KEY> <accountId>` | 用 accountId。CLI 回 `400 Bad Request` 时（传 accountId 和显示名都一样）改用 REST v3：`PUT /rest/api/3/issue/<KEY>/assignee`，body `{"accountId":"…"}`，认证同 §三；成功返回 204，再读 `fields.assignee` 确认 |
 | 改 reporter（仅项目 Jira 节要求时） | REST v2 `PUT /rest/api/2/issue/<KEY>`，body `{"fields":{"reporter":{"accountId":"…"}}}` | CLI 改不了 reporter。返回 400 / 403 多半是 reporter 字段不在编辑界面上，或账号没有 Modify Reporter 权限：如实报告，不绕 |
-| 发评论 | `jira issue comment add <KEY> --template <文件>`，或 REST v2 `POST /rest/api/2/issue/<KEY>/comment` | 🔴 **正文别当位置参数传**：进程会挂住，而且会重复落评论。发完 `view` 回读，确认只有一条 |
+| 发评论 | `jira issue comment add <KEY> --template <文件>`，或 REST v2 `POST /rest/api/2/issue/<KEY>/comment` | **正文别当位置参数传**：进程会挂住，而且会重复落评论。发完 `view` 回读，确认只有一条 |
 
 ## 五、读与对账
 
