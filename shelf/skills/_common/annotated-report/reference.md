@@ -26,6 +26,7 @@
 
 - **不在 Claude Code 里**：SKILL.md 生成命令里的 `${CLAUDE_SKILL_DIR}` 只有 Claude Code 会换成技能目录的绝对路径；别的 agent 读到的是字面量，换成 SKILL.md 所在的目录再跑。
 - **工具名对不上**：SKILL.md 和 annotations.md 按 Claude Code 内置的 `Artifact` / `ArtifactData` 写。会话里只有 `mcp__claude-artifacts__…` 那一组时用同义的：发布 `publish_files`，声明 `declare_capabilities`，批注库 `db_list` / `db_write`，附图 `read_asset` / `delete_asset`；参数以工具自己的说明为准。
+- **Multica**（用户 2026-12-15 定）：没有 Artifact 工具，也没有 artifact 数据库。源稿和成品写进 worktree 里不入库的目录（`git check-ignore` 核一下，如 `.cache/reports/<单号>-r<N>/`；附件路径必须在当前目录内），用 `multica issue comment add <issue> --content-file <正文.md> --attachment <成品.html>` 发在 issue 上，正文怎么写见 `MULTICA.md` §十一。页面在 Multica 的文件查看器里打开：批注最多只存在用户这台设备的浏览器里（查看器不让存时页面会提示先复制），第一次发时提醒用户写完点「复制全部」贴回 issue。附带页面没法和报告同框打开，各页单独作附件、正文列出页名。处理批注只按贴回的清单，附图请用户直接附在评论里；「清掉批注」这步跳过，回复里说一句批注留在用户浏览器里。
 - **没有 Artifact 工具**的 agent 用自己能用的托管发布成品（Codex 用 Sites，默认只给用户本人看，用户要求才放宽）；完全没有托管时做到「生成」那一步，聊天里给成品路径和结论。别处托管的页面没有 artifact 数据库，批注只存在那台设备的浏览器里（按站点分开存），提醒用户写完及时复制。
 
 ## 多会话的总报告
