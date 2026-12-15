@@ -139,7 +139,7 @@ fi
 # ---------- 钩子 ----------
 SESSION="$(field session_id | tr -cd 'A-Za-z0-9_-')"
 EVENT="$(field hook_event_name)"
-SOURCE="$(field source)"   # SessionStart 的来由：startup / resume / clear / compact（Codex 另有 fork）
+SOURCE="$(field source)"   # SessionStart 的来由：startup / resume / clear / compact / fork（Claude 与 Codex 的钩子配置都只挂 startup|fork）
 NAME="CLAUDE.md"; [[ "$HOOK_AGENT" == codex ]] && NAME="AGENTS.md"
 [[ -f "$AI_DIR/jaAgents/$NAME" ]] || exit 0
 
@@ -171,7 +171,9 @@ if [[ "$RESULT" == "drift" ]]; then
   fi
 elif [[ -n "$loaded" && "$loaded" != "$after" ]]; then
   echo "【协议已更新】本会话开场时读的根目录 $NAME 已经过期：正本 $AI_DIR/jaAgents/$NAME 改过了$( [[ "$RESULT" == refreshed ]] && echo '，副本刚已换成最新版' )。"
-  echo "先用 Read 完整重读 $AI_DIR/jaAgents/$NAME，之后一律按新版执行；新版与本会话开场时的规则冲突的，以新版为准。"
+  # 让它重读根目录副本，不指向正本：走到这里 RESULT 只会是 same / created / refreshed，三种都是副本已经和正本逐字节一致；
+  # 而 Claude Code 读 <ai>/jaAgents/ 下的文件时，会把同目录的 CLAUDE.md 当成嵌套指令再注入一份。
+  echo "根目录的 $NAME 现在和正本内容一致：请完整重读它（不用另读 $AI_DIR/jaAgents/ 下的正本）。之后按新版执行，与本会话开场时的规则冲突的以新版为准。"
 fi
 printf '%s' "$after" > "$SESSION_FILE"
 exit 0
