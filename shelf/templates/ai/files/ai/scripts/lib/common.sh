@@ -75,7 +75,7 @@ ai_release_locks() { local l; for l in "${AI_LOCKS[@]+"${AI_LOCKS[@]}"}"; do rm 
 ai_lock_of() { printf '%s/ai-shelf-sync.lock' "$(git -C "$1" rev-parse --absolute-git-dir 2>/dev/null)"; }
 ai_take_lock() {   # ai_take_lock <锁目录>：拿到返回 0，别人正拿着返回 1
   local lock="$1" pid
-  [[ "$lock" == /* ]] || return 1
+  [[ "$lock" == /* || "$lock" =~ ^[A-Za-z]:/ ]] || return 1   # 绝对路径才建锁；Windows 的 git 给 C:/… 这种带盘符的
   if (( ${#AI_LOCKS[@]} == 0 )); then trap ai_release_locks EXIT; fi
   if mkdir "$lock" 2>/dev/null; then echo $$ > "$lock/pid"; AI_LOCKS+=("$lock"); return 0; fi
   pid="$(cat "$lock/pid" 2>/dev/null || true)"
