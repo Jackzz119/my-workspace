@@ -114,7 +114,7 @@
 | O-02 | 非关键任务用非模态，且不遮住此刻需要看的内容 | 面板开着时主画面可否操作；是否盖住当前任务必须看的区域 | Modal & Nonmodal Dialogs — https://www.nngroup.com/articles/modal-nonmodal-dialog/ |
 | O-03 | 遮罩（scrim）只属于模态；标准 sheet 无遮罩、背后可交互 | 有遮罩的面板背后是否本应可交互；量遮罩暗度（dialog 默认约 32%） | Bottom sheets — https://github.com/material-components/material-components-android/blob/master/docs/components/BottomSheet.md ；Dialogs — https://github.com/material-components/material-components-android/blob/master/docs/components/Dialog.md |
 | O-04 | 弹层要有可见关闭、Esc 可关；自动关闭的非模态要保住输入，只在明确取消时丢弃 | 输入一半后点外面关闭再打开，内容是否还在 | Overuse of Overlays — https://www.nngroup.com/articles/overuse-of-overlays/ ；Popovers — Apple HIG — https://developer.apple.com/tutorials/data/design/human-interface-guidelines/popovers.json |
-| O-05 | Popover 小而锚定、指向来源、不遮触发元素；一次一个、不级联；能一次点击从 A 切到 B | 同时能开几个；箭头是否指向触发控件；从 A 直接点 B 是否一步切换 | Popovers — Apple HIG — Overuse of Overlays — https://www.nngroup.com/articles/overuse-of-overlays/  |
+| O-05 | Popover 小而锚定、指向来源、不遮触发元素；一次一个、不级联；能一次点击从 A 切到 B | 同时能开几个；箭头是否指向触发控件；从 A 直接点 B 是否一步切换 | Popovers — Apple HIG（同 O-04）；Overuse of Overlays — https://www.nngroup.com/articles/overuse-of-overlays/ |
 | O-06 | Sheet 只放简单任务，一次一个；有「完成」就要有「取消 / 返回」；长流程改用窗口或全屏 | 叠了几层 sheet；长流程塞进 sheet；只有完成没有取消各记一次 | Sheets — Apple HIG — https://developer.apple.com/tutorials/data/design/human-interface-guidelines/sheets.json |
 | O-07 | 要反复调参看结果时用可移动面板而非 sheet，控件优选滑块步进器 | 调设置时能否同时看到效果；面板内是否大量要求打字 | Panels — Apple HIG — https://developer.apple.com/tutorials/data/design/human-interface-guidelines/panels.json |
 | O-08 | 沉浸类的 HUD 式面板要小，不遮它所调节的内容，少用颜色 | 面板面积占视口比例；是否遮住画面主体 | Panels — Apple HIG — https://developer.apple.com/tutorials/data/design/human-interface-guidelines/panels.json |
@@ -168,7 +168,7 @@
 | M-05 | 运动中的元素不穿过同层或更高层元素 | 录屏看动画过程中面板、人物、浮层有无互相穿插 | Elevation & shadows — https://m1.material.io/material-design/elevation-shadows.html |
 | M-06 | 半透明面板：背景越杂模糊越大；越透对比越差；按会出现的最复杂背景设定，最差点达标 | 面板放到最花的背景上，文字后 ≥ 5 点取样，最差值 ≥ 4.5:1 | Glassmorphism: Definition and Best Practices — https://www.nngroup.com/articles/glassmorphism/ |
 | M-07 | 玻璃效果要克制，优先用成熟设计系统的材质 | 一屏半透明模糊面板 > 2 个记风险 | Glassmorphism: Definition and Best Practices — https://www.nngroup.com/articles/glassmorphism/ ；Materials — Apple HIG — https://developer.apple.com/tutorials/data/design/human-interface-guidelines/materials.json |
-| M-08 | 玻璃只给浮在内容上的控件 / 导航层；文字多用厚（更不透明）材质；高透明材质压在亮背景上要垫约 35% 暗化层 | 区分控件层与内容层的材质；文字密集面板的不透明度是否明显高于装饰浮层；亮区上的透明面板有无暗化 | Materials — Apple HIG — Glassmorphism: Definition and Best Practices — https://www.nngroup.com/articles/glassmorphism/ |
+| M-08 | 玻璃只给浮在内容上的控件 / 导航层；文字多用厚（更不透明）材质；高透明材质压在亮背景上要垫约 35% 暗化层 | 区分控件层与内容层的材质；文字密集面板的不透明度是否明显高于装饰浮层；亮区上的透明面板有无暗化 | Materials — Apple HIG（同 M-07）；Glassmorphism: Definition and Best Practices — https://www.nngroup.com/articles/glassmorphism/ |
 | M-09 | 提高不透明度本身就是可读性方案；实底在复杂画面上是正当选择 | 开 / 关「降低透明度、增强对比」两种设置各测一次可读性 | iOS 26.1 to Add Optional Opacity to Liquid Glass — https://tidbits.com/2025/10/21/ios-26-1-to-add-optional-opacity-to-liquid-glass/ |
 | M-10 | 深色主题分层用确定的色调表面色（surface container 档位），不靠半透明叠加 | 深色下各层表面色是否成套、可区分 | Color（MDC Android）— https://raw.githubusercontent.com/material-components/material-components-android/master/docs/theming/Color.md |
 | M-11 | 细噪点 / 颗粒给平涂色块加质感、减轻长渐变色带；注意性能 | 放大到 200%：大面积渐变有无色带；面板是否塑料般平滑；颗粒是否实时计算 | Grainy Gradients — https://css-tricks.com/grainy-gradients/ ；https://blog.master.dev/grainy-gradients/ |
