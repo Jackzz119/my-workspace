@@ -9,7 +9,7 @@
 #      只有 cwd 是那个 worktree；cwd 读不到（终端里手动跑、旧版客户端）或不在同一个仓库，就按本脚本所在的检出算。
 #      再看钩子输入的 source（用户 2026-11-30 定：新开的 worktree 都完整跑）：startup 一律完整跑；fork 先看 worktree 自己
 #      git 目录里的标记 ai-session-start.done——有 = 和父会话共用这个 worktree，整段跳过；没有 = 新开的 worktree，完整跑。
-#      resume / clear / compact 不跑（Claude 的钩子只挂在 startup|fork 上；Codex 那份没有 matcher，靠这条挡住）
+#      resume / clear / compact 不跑（模板里 Claude 与 Codex 的钩子都只挂在 startup|fork 上；matcher 缺了或被改掉时靠这条挡住）
 #   1. 拿到主检出锁的那个会话把 shelf 升到 npm 最新版（查版本最多 15 秒、安装最多 120 秒；没网 / 超时就用现有版本）
 #   2. 主检出（每次都跑；锁被别的会话占着、或有进行中的 merge / rebase / cherry-pick 就跳过）：
 #        sync-main-checkout.sh --no-lock（先快进到远端集成分支：同一把锁、同样的安全条件，合并 PR 的 agent 不用自己跑）
@@ -55,7 +55,7 @@ keepm() { while IFS= read -r l; do [[ -n "$l" ]] && notes+=("$l"); done < <(prin
 finish() {
   local ctx="" l
   if (( ${#notes[@]} )); then
-    ctx="会话开场钩子 session-start.sh 已把 AI 工作流同步到货架最新："
+    ctx="会话开场钩子 session-start.sh 的同步结果："
     for l in "${notes[@]}"; do ctx+=$'\n'"$l"; done
   fi
   if [[ "$AGENT" == "codex" ]]; then [[ -n "$ctx" ]] && printf '%s\n' "$ctx"; exit 0; fi
