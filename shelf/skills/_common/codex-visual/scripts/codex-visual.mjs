@@ -357,7 +357,7 @@ Attached visual inventory (the same files are attached to this Codex turn):
 ${inventory}
 
 For audit or comparison, inspect the pixels directly. Do not generate an image unless the brief asks for a redesign, annotation, or comparison board.
-For design output, use the bundled imagegen skill and built-in image_gen tool only; do not use the CLI/API-key fallback.
+For design output, use the bundled imagegen skill and built-in image_gen tool only; do not use the CLI/API-key fallback unless an "Image model" section in the brief below requires it.
 Save every new artifact inside the output directory. Do not overwrite any source image.
 
 --- PROTOCOL ---
