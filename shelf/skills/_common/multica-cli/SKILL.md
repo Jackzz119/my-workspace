@@ -1,6 +1,6 @@
 ---
 name: multica-cli
-description: Multica 平台与 multica CLI 的操作速查——哪些命令「成功」了却给出错结论（列表默认截断、JSON 形状、metadata 被存成浮点、唤醒参数、附件路径、写操作超时）、stage barrier 什么时候才关、mention 怎么写才真给对方排 run、回执怎么读、接力 run 遇到假冲突或旧快照怎么接。用 multica CLI 写脚本或操作 issue（建单、改描述、盘点 board、放行 stage、写 metadata、建或停唤醒、发带附件的评论）、派活与 mention 别的 agent、判断 run 是死是活、接着做上一个 run 的活、合别人的 PR、收到 final failure 通知时使用。交付纪律、DoD 与合并方式不在这里，归 Multica 协议。
+description: Multica 平台与 multica CLI 的操作速查：哪些命令看着成功却给出错结论，stage barrier 何时才关，mention 怎么写才真给对方排上 run，接力 run 遇到假冲突或旧快照怎么接。用 multica CLI 写脚本、读写 issue 与 metadata、盘点 board、放行 stage、建停唤醒、发附件评论，给别的 agent 派活或 mention，判断 run 死活，接力上一个 run 或合别人的 PR，收到 final failure 通知时使用。交付纪律、DoD 与合并方式归 Multica 协议。
 ---
 
 # Multica CLI 与平台速查
