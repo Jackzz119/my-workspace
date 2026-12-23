@@ -60,7 +60,7 @@ case $rc in
   0) ;;
   2) echo "⚠ shelf sync 有待决（退出码 2）：没自动处理的物品逐件列在下面，按 shelf-ops 处理"; printf '%s\n' "$out" | items ;;
   3) echo "✗ shelf sync 有冲突（退出码 3）：冲突的物品没动，按 shelf-ops 处理"; printf '%s\n' "$out" | items ;;
-  *) echo "⚠ shelf sync 退出码 $rc，没同步成"; printf '%s\n' "$out" | keep_lines ;;
+  *) echo "⚠ shelf sync 退出码 ${rc}，没同步成"; printf '%s\n' "$out" | keep_lines ;;
 esac
 after="$(changes_of)"
 changed="$(comm -13 <(printf '%s\n' "$before") <(printf '%s\n' "$after") | sed 's/^...//' | grep -v '^$' || true)"
