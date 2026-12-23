@@ -85,7 +85,7 @@ in_worktree=0; [[ "$SESSION_ROOT" != "$MAIN_ROOT" ]] && in_worktree=1
 MARK=""
 (( in_worktree )) && MARK="$(git -C "$SESSION_ROOT" rev-parse --absolute-git-dir 2>/dev/null)/ai-session-start.done"
 if [[ "$SOURCE" == fork && -n "$MARK" && -f "$MARK" ]]; then
-  say "= 从父会话分叉、和它共用这个 worktree（$SESSION_ROOT）：开场同步父会话做过了，这次整段跳过"
+  say "= 从父会话分叉、和它共用这个 worktree（${SESSION_ROOT}）：开场同步父会话做过了，这次整段跳过"
   finish
 fi
 got_main=0; ai_take_lock "$(ai_lock_of "$MAIN_ROOT")" && got_main=1
@@ -115,7 +115,7 @@ say "【主检出：$MAIN_ROOT$( (( in_worktree )) || printf '（本会话就开
 if (( ! got_main )); then
   say "= 另一个会话正在同步主检出，这次跳过"
 elif busy="$(ai_busy "$MAIN_ROOT")"; then
-  say "⚠ 主检出有进行中的 merge / rebase / cherry-pick（$busy），这次不同步主检出"
+  say "⚠ 主检出有进行中的 merge / rebase / cherry-pick（${busy}），这次不同步主检出"
 else
   keepff "$(run sync-main-checkout.sh --no-lock)"
   keepm "$(run protocol-mirror.sh --sync --root "$MAIN_ROOT" --agent all)"
@@ -125,11 +125,11 @@ fi
 
 # 3. 会话所在的 worktree
 if (( in_worktree )); then
-  say "【本会话的 worktree：$SESSION_ROOT】"
+  say "【本会话的 worktree：${SESSION_ROOT}】"
   if ! ai_take_lock "$(ai_lock_of "$SESSION_ROOT")"; then
     say "= 另一个会话正在同步这个 worktree，这次跳过"
   elif busy="$(ai_busy "$SESSION_ROOT")"; then
-    say "⚠ 这个 worktree 有进行中的 merge / rebase / cherry-pick（$busy），这次不同步"
+    say "⚠ 这个 worktree 有进行中的 merge / rebase / cherry-pick（${busy}），这次不同步"
   else
     keep "$(run local-config.sh --root "$SESSION_ROOT" --agent "$AGENT")"
     keep "$(run skills-link.sh --root "$SESSION_ROOT" --agent "$AGENT" | grep -E '^(↻|＋|⚠|✗)|^✓ \.|^  ⚠')"   # 只报新建、重建的链接
