@@ -37,7 +37,7 @@ while [[ $# -gt 0 ]]; do
 done
 case "$AGENT" in claude|codex|all) ;; *) echo "✗ --agent 只接受 claude / codex / all，收到：$AGENT"; exit 2 ;; esac
 for m in lib/common.sh skills-link.sh protocol-mirror.sh local-config.sh; do
-  [[ -f "$SCRIPTS/$m" ]] || { echo "✗ 缺 $SCRIPTS/$m（AI 工作流模板的货）：装了 shelf 就跑 shelf init 补上，没装就从主检出或货架拷过来"; exit 1; }
+  [[ -f "$SCRIPTS/$m" ]] || { echo "✗ 缺 $SCRIPTS/${m}（AI 工作流模板的货）：装了 shelf 就跑 shelf init 补上，没装就从主检出或货架拷过来"; exit 1; }
 done
 ROOT="$(cd "$SCRIPTS/../.." && pwd -P)"
 
