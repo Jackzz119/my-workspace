@@ -59,7 +59,7 @@ fi
 
 current="$(g branch --show-current 2>/dev/null || true)"
 if [[ "$current" != "$BRANCH" ]]; then
-  echo "= 主检出在「${current:-游离 HEAD}」上，不是集成分支 $BRANCH，不动"; exit 0
+  echo "= 主检出在「${current:-游离 HEAD}」上，不是集成分支 ${BRANCH}，不动"; exit 0
 fi
 
 gitdir="$(g rev-parse --absolute-git-dir)"
@@ -68,7 +68,7 @@ busy() {
   for f in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD rebase-merge rebase-apply; do [[ -e "$gitdir/$f" ]] && { echo "$f"; return 0; }; done
   return 1
 }
-if f="$(busy)"; then echo "⚠ 主检出有进行中的 merge / rebase / cherry-pick（$f），不动"; exit 0; fi
+if f="$(busy)"; then echo "⚠ 主检出有进行中的 merge / rebase / cherry-pick（${f}），不动"; exit 0; fi
 
 # 和开场钩子的主检出同步互斥（同一把锁）；只读的 --dry-run 不拿锁
 lock="$gitdir/ai-shelf-sync.lock"
@@ -97,7 +97,7 @@ if command -v timeout >/dev/null 2>&1; then fetch=(timeout 20 git -C "$MAIN_ROOT
 if ! "${fetch[@]}" 2>/dev/null; then echo "⚠ 取远端 $BRANCH 失败（没网或超时），按上次取到的远端状态判断"; fi
 
 remote_ref="refs/remotes/origin/$BRANCH"
-if ! g rev-parse --verify --quiet "$remote_ref" >/dev/null; then echo "= 主检出：远端没有 $BRANCH，跳过"; exit 0; fi
+if ! g rev-parse --verify --quiet "$remote_ref" >/dev/null; then echo "= 主检出：远端没有 ${BRANCH}，跳过"; exit 0; fi
 local_sha="$(g rev-parse HEAD)"; remote_sha="$(g rev-parse "$remote_ref")"
 mirror_copies() {   # 主检出最新后对齐它的根目录协议副本
   local ai mirror
@@ -128,7 +128,7 @@ say_list() {   # say_list <标题> <路径...>：最多列 10 个，标出哪些
   echo "$title"
   for p in "$@"; do
     i=$((i + 1)); (( i > 10 )) && { echo "    …… 共 $# 个"; break; }
-    if shelf_managed "$p"; then echo "    · $p（货架管的文件）"; else echo "    · $p"; fi
+    if shelf_managed "$p"; then echo "    · ${p}（货架管的文件）"; else echo "    · $p"; fi
   done
 }
 
@@ -169,7 +169,7 @@ while IFS= read -r -d '' p; do
   if [[ -f "$MAIN_ROOT/$p" || -L "$MAIN_ROOT/$p" ]] && [[ "$(blob_of "$p")" == "$(g ls-tree "$remote_ref" -- "$p" | awk '{ print $1 " " $3 }')" ]]; then
     untracked_same+=("$p")
   else
-    differ+=("$p（未跟踪，快进要写这个路径）")
+    differ+=("${p}（未跟踪，快进要写这个路径）")
   fi
 done < <(g diff --no-renames --name-only -z --diff-filter=A "$local_sha" "$remote_sha")
 
