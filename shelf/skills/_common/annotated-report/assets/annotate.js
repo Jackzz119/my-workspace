@@ -24,6 +24,8 @@
     const cfg = { source: opt('source', ''), label: opt('label', '批注') };
     // page: this file's path in the artifact ('' for the report itself); home: the report, relative to this page
     Object.assign(cfg, { page: opt('page', ''), pname: opt('page-name', ''), home: opt('home', '') });
+    // once: leave annotate mode after each note; list and saved: other words for that button and that message
+    Object.assign(cfg, { once: opt('once', ''), list: opt('list', '清单'), saved: opt('saved', '记下了') });
     cfg.title = opt('title', ''); // the report's title, on its other pages
     const HEADS = 'h2,h3,h4,h5,h6'; // the h1 is the page title
     const BLOCK = `[data-anchor],figure,img,video,svg,tr,li,p,pre,blockquote,h1,${HEADS}`;
@@ -253,10 +255,12 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
     const fields = (n) => {
         const doc = { source: cfg.source, title: reportTitle(), at: n.at, kind: n.kind, loc: n.loc };
         Object.assign(doc, { quote: n.quote, note: n.note });
+        if (n.extra) Object.assign(doc, n.extra);
         if (n.page) Object.assign(doc, { page: n.page, pname: n.pname || n.page });
         if (n.kind !== 'n' && n.path) Object.assign(doc, { path: n.path, off: n.off || 0 });
         if (n.imgs && n.imgs.length) doc.imgs = n.imgs;
         if (Number.isFinite(n.pos)) doc.pos = n.pos;
+        if (n.tag) doc.tag = n.tag;
         return doc;
     };
     // one write at a time per note, as the database asks: each waits for the one before it, however that ended
@@ -373,7 +377,7 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
             const at =
                 n.kind === 'n'
                     ? `[留言${p ? ` · ${p}` : ''}]`
-                    : (n.loc || p ? `[${[p, n.loc].filter(Boolean).join(' · ')}]` : '') +
+                    : (n.loc || p ? `[${[p, n.loc, n.tag].filter(Boolean).join(' · ')}]` : '') +
                       (n.quote ? `「${clip(n.quote, 100)}」` : '');
             const imgs = n.imgs && n.imgs.length ? `\n附图 ${n.imgs.length} 张（报告里的资源 id）：${n.imgs.join(' ')}` : '';
             return `${i + 1}. ${at || '[页面]'}${n.note ? '\n' + n.note : ''}${imgs}`;
@@ -385,7 +389,22 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
     window.__annotate = {
         notes: () => S.notes.map((n) => ({ ...n })),
         exportText,
-        clear: () => (S.notes.forEach((n) => unsend(n)), (S.notes = []), S.marks.clear(), save(), paint())
+        clear: () => (S.notes.forEach((n) => unsend(n)), (S.notes = []), S.marks.clear(), save(), paint()),
+        // For a page that draws its views by script (the workbench): write a note on `el` from the page's own button,
+        // with a ready verdict (tag); redraw the marks after a view changed; go to a note. `find` is the page's own:
+        // called with a note whose place is not on screen, it may open that view and return true. `here`, also the page's:
+        // false for a note that belongs to a view not on screen, so its words are not looked for in this one. `about`:
+        // its own words for a place, { loc, quote, shot } (shot: a promise of a picture to put in the note). `pick`: given
+        // a tap in annotate mode, it may take it over (ask which of several things is meant) and return true. `extra`: given
+        // that place, it may put something of its own in the note box, { el, read }; what read() gives goes into the note.
+        note: (el, tag) => openComposer(el ? { ...target(el, summary(el)), tag } : { kind: 'n' }),
+        about: null,
+        pick: null,
+        extra: null,
+        repaint: () => root && paint(),
+        jump: (id) => S.notes.some((n) => n.id === id) && jump(S.notes.find((n) => n.id === id)),
+        find: null,
+        here: null
     };
 
     const make = (html) => {
@@ -505,7 +524,7 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
             before.setEnd(range.startContainer, range.startOffset);
             t.off = before.toString().replace(/\s/g, '').length;
         }
-        return t;
+        return Object.assign(t, window.__annotate.about && window.__annotate.about(el, !!range));
     };
     const selInfo = () => {
         const sel = getSelection();
@@ -548,7 +567,8 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
     const markOf = (n) => {
         let m = S.marks.get(n.id);
         if (m && m.el.isConnected && (!m.range || m.range.startContainer.isConnected)) return m;
-        if (!ours(n)) return { el: null, range: null }; // written on another of the report's pages
+        // written on another of the report's pages, or in another view of a page drawn by script
+        if (!ours(n) || (window.__annotate.here && !window.__annotate.here(n))) return { el: null, range: null };
         const el = n.kind !== 'n' && attempt(() => document.querySelector(n.path), null);
         const range =
             n.kind === 't' && ((el && findText(el, n.quote, n.off || 0)) || findText(document.body, n.quote, 0));
@@ -706,6 +726,7 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
         const m = markOf(n);
         const node = m.range && m.range.startContainer;
         const el = (node && (node.nodeType === 1 ? node : node.parentElement)) || m.el;
+        if (!el && window.__annotate.find && window.__annotate.find(n)) return closePanel();
         if (!el) return toast('页面上找不到这一处了');
         leaveFrom(reading(), el);
         closePanel();
@@ -886,8 +907,10 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
         const panel = make(COMPOSER);
         const parts = '.ann-loc .ann-quote textarea .ann-imgs .ann-hint input .ann-pic .ann-primary';
         const [loc, quote, ta, imgs, hint, input, pic, store] = $(panel, parts);
-        loc.textContent = t.kind === 'n' ? '留言' : t.loc || '批注';
+        loc.textContent = t.kind === 'n' ? '留言' : [t.loc || '批注', t.tag].filter(Boolean).join(' · ');
         Object.assign(quote, { textContent: t.quote || '', hidden: !t.quote });
+        t.extra = window.__annotate.extra && window.__annotate.extra(t);
+        if (t.extra) quote.after(t.extra.el);
         if (S.volatile) hint.textContent = '这里存不住，刷新就会丢，写完记得在「清单」里复制';
         const old = drafts()[sig(t)];
         if (old && old.text) (ta.value = old.text), (hint.textContent = '上次没存的草稿，接着写');
@@ -931,7 +954,7 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
         // a picture already up is not sent again when a later one failed and the note is saved once more
         store.onclick = async () => {
             const note = clean(ta.value);
-            if (!note && !pics.length) return (hint.textContent = '先写点什么');
+            if (!note && !pics.length && !t.tag) return (hint.textContent = '先写点什么');
             if (store.disabled) return;
             store.disabled = true;
             if (pics.length) hint.textContent = '正在上传图片…';
@@ -944,6 +967,7 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
             }
         };
         field(ta, () => store.click());
+        if (t.shot && S.assets) t.shot.then((b) => b && panel.isConnected && take([b]), () => {});
         Object.assign(S, { t, ta, pics, store });
         show(panel);
         if (ta.value) grow(ta);
@@ -956,7 +980,9 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
         const [id, at] = [now.toString(36) + Math.random().toString(36).slice(2, 6), new Date(now).toISOString()];
         // last in the list, whatever order the others were put in
         const pos = Math.max(now, ...S.notes.map((x) => rank(x) + 1));
-        const n = { id, at, pos, kind: t.kind, loc: t.loc || '', quote: t.quote || '', note };
+        const n = { id, at, pos, kind: t.kind, loc: t.loc || '', quote: t.quote || '', note: note || t.tag || '' };
+        if (t.tag) n.tag = t.tag;
+        if (t.extra) n.extra = t.extra.read();
         if (cfg.page) Object.assign(n, { page: cfg.page, pname: cfg.pname || cfg.page });
         if (imgs && imgs.length) n.imgs = imgs;
         if (t.kind !== 'n') Object.assign(n, { path: t.path, off: t.off });
@@ -970,7 +996,8 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
         if (t.range) getSelection().removeAllRanges();
         paint();
         flash(S.marks.get(id));
-        toast(S.volatile ? '记下了，但这里存不住，刷新前记得复制' : '记下了');
+        toast(S.volatile ? '记下了，但这里存不住，刷新前记得复制' : cfg.saved);
+        if (cfg.once) setPicking(false);
     };
 
     // Every panel opens in the same fixed place, never by what is being noted: what it covers scrolls back into view
@@ -1008,7 +1035,7 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
     // Drafts: what is typed in the composer (a note or 留言) is kept in this browser as it is typed, under the place it
     // notes, and comes back when that place is opened again; closing with words in the box asks first. Pictures are
     // not kept in a draft.
-    const sig = (t) => [t.kind, t.loc || '', t.path || '', (t.quote || '').slice(0, 80)].join('|');
+    const sig = (t) => [t.kind, t.loc || '', t.path || '', (t.quote || '').slice(0, 80), t.tag || ''].join('|');
     const drafts = () => attempt(() => JSON.parse(localStorage.getItem(S.key + ':drafts') || '{}') || {}, {});
     const keepDraft = (t, text) =>
         attempt(() => {
@@ -1107,7 +1134,7 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
             const parts = '.ann-meta .ann-loc .ann-jump .ann-quote .ann-note .ann-imgs';
             const [meta, where, jumper, quote, text, imgs] = $(li, parts);
             const p = pageOf(n) || (cfg.page ? '报告' : '');
-            where.textContent = `${i + 1} · ${p ? p + ' · ' : ''}${n.kind === 'n' ? '留言' : n.loc || '页面'}`;
+            where.textContent = `${i + 1} · ${p ? p + ' · ' : ''}${n.kind === 'n' ? '留言' : n.loc || '页面'}${n.tag ? ' · ' + n.tag : ''}`;
             if (n.kind === 'n' || !n.quote) jumper.remove();
             else {
                 jumper.onclick = () => jump(n);
@@ -1404,6 +1431,7 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
         e.preventDefault();
         e.stopImmediatePropagation();
         if (typed()) return S.ta.focus(); // a half-written note is not dropped by a tap elsewhere
+        if (window.__annotate.pick && window.__annotate.pick(e)) return setPicking(false);
         const [s, el] = [selInfo(), blockOf(e.target)];
         if (s) openComposer(fromSelection(s));
         else if (el) openComposer(target(el, summary(el)));
@@ -1675,6 +1703,7 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
         let free;
         [pins, ring, chip, banner, free, list, copier, badge, pill, toastEl, scrim] = $(root, parts);
         pill.textContent = cfg.label;
+        list.firstChild.data = cfg.list;
         banner.textContent = `点一下要批注的内容 · 再点「${cfg.label}」退出`;
         pill.onclick = () => tryClose(() => setPicking(!S.picking));
         free.onclick = () => openComposer({ kind: 'n' });
