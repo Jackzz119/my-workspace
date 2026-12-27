@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { subject } from './text.js';
 
 export const HERE = path.dirname(fileURLToPath(import.meta.url));
+export const NONE = '没有记录';
 const PICTURE = /\.(png|jpe?g|webp|gif)$/i;
 const TEXT = /\.(md|txt|json|jsonl|csv|py|mjs)$/i;
 // a document holding one of these is refused: the library is shown on a page

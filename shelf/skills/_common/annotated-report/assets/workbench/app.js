@@ -111,6 +111,25 @@ function marks() {
     }
     for (const m of document.querySelectorAll('[data-lockmark]')) m.hidden = !lockedAt(m.dataset.lockmark);
 }
+// who had a hand in it and with what: one line a person, the model small beside the name
+const gearName = (e) => (e?.model || e?.effort ? [boot.models[e.model] || e.model || '模型没有记录', e.effort].filter(Boolean).join(' · ') : '');
+const lowGear = (e) => !!e?.effort && e.effort !== boot.efforts.at(-1);
+const gear = (e) => gearName(e) && h('span', { class: `gear${lowGear(e) ? ' low' : ''}`, title: lowGear(e) ? `不是最高档，最高是 ${boot.efforts.at(-1)}` : undefined }, gearName(e));
+const personOf = (key) => {
+    const e = boot.crew[key];
+    return e ? [h('span', { title: [e.title, key].filter(Boolean).join(' · ') }, e.who, e.boss && h('small', null, `（${e.boss} 派的）`)), gear(e) || h('span', { class: 'gear' }, `模型${NONE}`)] : [NONE];
+};
+// all the models and levels behind one thing in as few words as will do, for a tile
+const gearsOf = (hands) => {
+    const by = {};
+    for (const [, k] of hands) (by[boot.crew[k]?.model ? boot.models[boot.crew[k].model] || boot.crew[k].model : `模型${NONE}`] ||= new Set()).add(boot.crew[k]?.effort || '');
+    return Object.entries(by).map(([model, efforts]) => [model, [...efforts].filter(Boolean).join('、')].filter(Boolean).join(' · ')).join('；');
+};
+const drewText = (list) => (list.length ? list.map((m) => boot.models[m] || m).join('、') : '没用生图');
+const handList = (hands) => (hands?.length ? h('ul', { class: 'hands' }, hands.map(([did, key]) => h('li', null, h('small', null, did), personOf(key)))) : NONE);
+const row = (name, value) => h('div', { class: 'fact' }, h('dt', null, name), h('dd', null, value));
+const made = (v) => [row('谁做的', handList(v.hands)), v.drew && fact('出图', drewText(v.drew))];
+const checked = (v) => v.checks?.length > 0 && h('ul', { class: 'hands' }, v.checks.map((k) => h('li', null, personOf(k))));
 const dev = (...rows) => rows.some(Boolean) && h('details', { class: 'dev' }, h('summary', null, '给开发看'), rows);
 const wordy = (text, cls) => {
     const p = h('p', { class: `words ${cls || ''}` }, text);
@@ -187,22 +206,24 @@ const stateOf = (w) => {
     const [name, cls] = w.idle ? ['停着等', ''] : STATES[w.state] || [w.state, ''];
     return h('span', { class: `state ${cls}` }, name);
 };
-const doing = (t, w, kind) => h('li', { 'data-anchor': `现在/${t.bot}/${kind}/${w.title}` }, h('div', { class: 'row' }, stateOf(w), h('b', null, w.title), h('small', null, ago(w.at))), w.note && brief(w.note));
+const doing = (t, w, kind) => h('li', { 'data-anchor': `现在/${t.who}/${kind}/${w.title}` }, h('div', { class: 'row' }, stateOf(w), h('b', null, w.title), gear(w.by), h('small', null, ago(w.at))), w.note && brief(w.note));
 function person(t) {
     const live = t.jobs.filter((w) => w.state === 'working');
     const over = t.jobs.filter((w) => w.state !== 'working');
-    return h('section', { class: 'box person', 'data-anchor': `现在/${t.bot}` },
-        h('h3', null, t.bot),
+    return h('section', { class: 'box person', 'data-anchor': `现在/${t.who}` },
+        h('div', { class: 'row' }, h('h3', null, t.who), gear(t.by)),
         t.failed.length > 0 && h('p', { class: 'unread' }, `没读到：${t.failed.join('、')}。不等于没在做。`),
         t.said && h('div', null, h('small', null, `最近一次说 · ${ago(t.said.at)}`), brief(t.said.text)),
         t.items.length > 0 && [h('h4', null, '手上的事'), h('ul', { class: 'list' }, t.items.map((w) => doing(t, w, '手上的事')))],
         live.length > 0 && [h('h4', null, '派出去、还没交的'), h('ul', { class: 'list' }, live.map((w) => doing(t, w, '派出去的活')))],
-        !t.items.length && !live.length && !t.failed.length && h('p', { class: 'dim' }, '没有登记手上的事，也没有派出去的活；在不在做，看上面最近说的。'),
+        t.helpers?.length > 0 && [h('h4', null, '自己带的帮手，正在动'), h('ul', { class: 'list' }, t.helpers.map((x) => h('li', { 'data-anchor': `现在/${t.who}/帮手/${x.title}` }, h('div', { class: 'row' }, h('b', null, x.title), gear(x.by), h('small', null, ago(x.at))))))],
+        !t.items.length && !live.length && !t.helpers?.length && !t.failed.length && h('p', { class: 'dim' }, '没有登记手上的事，也没有派出去的活；在不在做，看上面最近说的。'),
         over.length > 0 && h('details', null, h('summary', null, `以前派出去、已经交了的 ${over.length} 步`), h('ul', { class: 'list' }, over.map((w) => doing(t, w, '派出去的活')))));
 }
 const people = (list) => [
     h('p', { class: 'dim' }, '「这一步交了」只是那一次派的活交了，整期做到哪看', h('a', { href: link('rounds') }, '迭代'), '。各人自己动手、又没登记的活，这里只看得到最近说的一句。'),
-    h('div', { class: 'people' }, list.map(person))
+    h('div', { class: 'people' }, list.map(person)),
+    boot.now.others?.length > 0 && h('section', { class: 'box', 'data-anchor': '现在/其他会话' }, h('h3', null, '其他正在动的会话'), h('p', { class: 'dim' }, '上面几位的名单里没有的：多半是哪条线的主管自己派的人。'), h('ul', { class: 'list' }, boot.now.others.map((x) => h('li', { 'data-anchor': `现在/其他会话/${x.title || x.who}` }, h('div', { class: 'row' }, h('b', null, x.who), x.title && x.title !== x.who && h('small', null, x.title), x.boss && h('small', null, `${x.boss} 派的`), gear(x), h('small', null, ago(x.at)))))))
 ];
 // a progress note is written by whoever does the work: its first sentence, the rest on demand
 function brief(text) {
@@ -242,7 +263,7 @@ function nowPage(tab = 'work') {
     const team = n.team || [];
     const asks = team.flatMap((t) => t.items).filter((w) => w.state === 'needs_you').length;
     const lists = {
-        work: () => (team.length ? people(team) : empty('没有写要读谁，或者还没读过')),
+        work: () => (team.length ? people(team) : empty(n.problems?.some((p) => p.startsWith('读不到谁在做什么')) ? '这次没读到，原因在最下面。不等于没人在做。' : '没有写要读谁，或者还没读过')),
         made: () => (n.pictures?.length ? h('div', { class: 'grid small' }, n.pictures.map((p) => h('a', { class: 'tile', href: `/a/${p.img}`, target: '_blank', rel: 'noopener', 'data-anchor': `最近产物/${p.name}` }, h('span', { class: 'cover' }, pic(p.img, p.name)), h('small', null, p.name), h('small', { class: 'dim' }, ago(p.at))))) : empty('没有新图')),
         changes: () => h('ul', { class: 'list' }, (n.commits || []).slice(0, 30).map((c) => h('li', { 'data-anchor': `最近改动/${c.hash}` }, h('div', { class: 'row' }, h('span', { class: 'state' }, c.repo), h('small', null, `${ago(c.when)} · ${c.hash}`)), h('p', null, c.text)))),
         replay: () => replay(),
@@ -260,7 +281,7 @@ const lineNames = () => [...new Set(boot.cards.map((c) => c.repo))];
 const lineNow = () => (lineNames().includes(picks.line) ? picks.line : lineNames()[0]);
 const ofLine = () => boot.cards.filter((c) => c.repo === lineNow());
 const lines = () => lineNames().length > 1 && tabs(lineNames().map((n) => [n, n, boot.cards.filter((c) => c.repo === n).length]), lineNow(), (n) => ((picks.line = n), (picks.group = ''), draw(true)), '哪一版的');
-const cardTile = (c) => h('a', { class: 'tile', href: link('card', c.id), 'data-anchor': c.name }, h('span', { class: 'cover' }, pic(c.cover, c.name)), badge(c.state), h('b', null, c.name), c.known.length > 0 && h('small', null, `已知 ${c.known.length} 处问题${c.known.some((k) => k.when === 'now') ? '，有的正在改' : ''}`), c.made && h('span', { class: 'made' }, c.made), h('small', null, c.brief));
+const cardTile = (c) => h('a', { class: 'tile', href: link('card', c.id), 'data-anchor': c.name }, h('span', { class: 'cover' }, pic(c.cover, c.name)), badge(c.state), h('b', null, c.name), c.known.length > 0 && h('small', null, `已知 ${c.known.length} 处问题${c.known.some((k) => k.when === 'now') ? '，有的正在改' : ''}`), c.made && h('span', { class: 'made' }, c.made), h('small', null, c.brief), c.hands?.length > 0 && h('small', { class: 'by', title: c.hands.map(([did, k]) => `${did}：${boot.crew[k]?.who || NONE} ${gearName(boot.crew[k])}`).join('\n') }, gearsOf(c.hands)));
 function notesList() {
     const whole = h('div', { class: 'row' }, h('button', { onclick: () => window.__annotate?.note() }, '写一条整体的话'));
     const locks = boot.locks?.length > 0 && h('details', { open: true }, h('summary', null, `锁住的 ${boot.locks.length} 处`), h('ul', { class: 'list' }, boot.locks.map((l) => h('li', { class: 'row' }, lockButton(l.addr, '处'), h('a', { href: l.view }, l.addr), h('small', null, ago(l.at))))));
@@ -286,6 +307,74 @@ function assetsPage() {
     return [h('div', { class: 'row bar' }, h('h1', null, '资产'), lines()), h('div', { class: 'row bar' }, tabs(groups.map((g) => [g, g]), now, (g) => ((picks.group = g), draw(true)), '哪一类'), h('input', { type: 'search', placeholder: '找名字、状态或 A-3', value: picks.search || '', 'aria-label': '找资产', oninput: (e) => ((picks.search = e.target.value), fill()) })), grid];
 }
 
+// ---- 谁做的 ----
+let makers; // what /api/makers said
+// Layers of one version that went through the same hands are one line: nobody reads the same three names a hundred times.
+function batches(list) {
+    const out = new Map();
+    for (const x of list) {
+        const sign = JSON.stringify([x.card, x.kind === 'layers' ? 'versions' : x.kind, x.name, x.hands, x.drew]);
+        if (!out.has(sign)) out.set(sign, { ...x, all: [], checks: new Set() });
+        const b = out.get(sign);
+        b.all.push(x);
+        x.checks?.forEach((k) => b.checks.add(k));
+        if (x.kind !== 'layers') Object.assign(b, { kind: x.kind, link: x.link, where: x.where });
+    }
+    return [...out.values()];
+}
+const gearKey = (e) => `${e?.model || ''}|${e?.effort || ''}`;
+function makersPage() {
+    if (!makers) {
+        api('/api/makers').then((r) => ((makers = batches(r)), draw(true)), () => {});
+        return [h('h1', null, '谁做的'), empty('正在读…')];
+    }
+    const P = (picks.makers ||= { line: '', want: 'all', gear: '' });
+    const card = new Map(boot.cards.map((c) => [c.id, c]));
+    const mine = makers.filter((b) => !P.line || card.get(b.card)?.repo === P.line);
+    const known = (b) => (b.hands || []).map(([did, k]) => [did, boot.crew[k]]).filter(([, e]) => e?.model);
+    const low = (b) => known(b).some(([, e]) => lowGear(e));
+    const blank = (b) => !b.hands?.length || b.hands.some(([, k]) => !boot.crew[k]?.model);
+    const tests = { all: () => true, low, blank };
+    // one line for each model and level: how many of each kind of work
+    const gears = new Map();
+    const count = (e, did) => {
+        const g = gears.get(gearKey(e)) || gears.set(gearKey(e), { e, n: {} }).get(gearKey(e));
+        g.n[did] = (g.n[did] || 0) + 1;
+    };
+    for (const b of mine) {
+        for (const [did, e] of known(b)) count(e, did);
+        for (const e of new Map([...b.checks].map((k) => [gearKey(boot.crew[k]), boot.crew[k]])).values()) if (e?.model) count(e, '验收');
+    }
+    const rank = (e) => boot.efforts.indexOf(e.effort);
+    const table = [...gears.values()].sort((a, b) => rank(b.e) - rank(a.e) || gearName(b.e).localeCompare(gearName(a.e)));
+    if (P.gear && !gears.has(P.gear)) P.gear = '';
+    const has = (b) => !P.gear || known(b).some(([, e]) => gearKey(e) === P.gear) || [...b.checks].some((k) => gearKey(boot.crew[k]) === P.gear);
+    const shown = mine.filter((b) => tests[P.want](b) && has(b));
+    const set = (next) => (Object.assign(P, next), draw(true));
+    const title = (b) => [{ motions: '动作', effects: '特效', pitches: '比稿', model: '模型' }[b.kind], b.name || '没写名字'].filter(Boolean).join(' · ');
+    const batch = (b) => {
+        const layers = b.all.filter((x) => x.kind === 'layers');
+        return h('li', null, h('div', { class: 'row' }, h('a', { href: link(...b.link) }, title(b)), layers.length > 0 && h('small', null, layers.length < b.all.length ? `连同 ${layers.length} 层` : `${layers.length} 层`)), handList(b.hands),
+            h('div', { class: 'row also' }, b.drew && h('small', null, `出图：${drewText(b.drew)}`), b.checks.size > 0 && h('small', null, '验收：', [...b.checks].map((k, i) => [i > 0 && '，', boot.crew[k]?.who || NONE, ' ', gear(boot.crew[k])]))));
+    };
+    return [
+        h('div', { class: 'row bar' }, h('h1', null, '谁做的'), lineNames().length > 1 && tabs([['', '全部'], ...lineNames().map((n) => [n, n])], P.line, (n) => set({ line: n }), '哪一版的')),
+        h('p', { class: 'dim' }, `每一版经过谁的手、用的什么模型和档位。档位从低到高：${boot.efforts.join('、')}。出图的模型另外写，不和它们混在一起。`),
+        h('div', { class: 'box' }, h('ul', { class: 'gears' }, table.map(({ e, n }) => h('li', null, h('button', { 'aria-pressed': String(P.gear === gearKey(e)), onclick: () => set({ gear: P.gear === gearKey(e) ? '' : gearKey(e) }) }, h('b', null, gearName(e)), h('span', null, Object.entries(n).sort(([a, x], [b, y]) => (a === '验收') - (b === '验收') || y - x).map(([did, k]) => h('span', { class: did === '验收' ? 'dim' : '' }, `${did} `, h('b', null, k)))))))),
+            h('p', { class: 'dim' }, '数的是多少版。同一版的各层一样的，合起来算一版；一版经了几手，每一手各算一次。点一行，只看它做的。')),
+        tabs([['all', '全部', mine.length], ['low', '不是最高档做的', mine.filter(low).length], ['blank', '没有记录', mine.filter(blank).length]], P.want, (w) => set({ want: w }), '看哪些'),
+        P.want === 'low' && h('p', { class: 'dim' }, `做的人里只要有一位不是 ${boot.efforts.at(-1)} 就算。验收的人不算在内，看上面每一行最后的「验收」。`),
+        P.gear && h('p', null, `只看 ${gearName(gears.get(P.gear).e)} 做过或验过的。`, h('button', { class: 'link', onclick: () => set({ gear: '' }) }, '看全部')),
+        shown.length ? h('div', { class: 'madeby' }, [...new Set(shown.map((b) => b.card))].map((id) => {
+            const list = shown.filter((b) => b.card === id);
+            const less = list.filter(low).length;
+            return h('details', { class: 'box', 'data-anchor': `谁做的/${card.get(id).name}`, open: P.open?.has(id) || undefined, ontoggle: (e) => (P.open ||= new Set())[e.target.open ? 'add' : 'delete'](id) },
+                h('summary', null, h('b', null, card.get(id).name), h('small', null, `${list.length} 样`), less > 0 && P.want !== 'low' && h('small', null, `${less} 样不是最高档`), h('small', { class: 'by' }, gearsOf(list.flatMap((b) => b.hands || [])))),
+                h('ul', null, list.map(batch)), h('a', { href: link('card', id) }, '打开这张卡 →'));
+        })) : empty('没有')
+    ];
+}
+
 // ---- one card ----
 const SLOTS = [
     ['concept', '概念', (c) => c.concept], ['versions', '版本', (c) => c.versions?.length], ['model', '模型', (c) => c.model?.versions?.length], ['layers', '图层', (c) => c.layers], ['prompts', '提示词', (c) => c.prompts?.length],
@@ -298,10 +387,11 @@ function cardPage(id, slot, a, b) {
     const has = SLOTS.filter(([, , test]) => test(c));
     if (!has.some(([key]) => key === slot)) slot = has[0]?.[0];
     const variants = (c.variants?.items || []).filter((v) => c.layers?.sets?.[v.id]);
+    const now = c.hands ? c : c.versions?.at(-1);
     const render = { concept, versions, model, layers, prompts, motions, effects, pitches, records }[slot];
     return [
         h('div', { class: 'head', 'data-anchor': c.name },
-            h('div', null, h('div', { class: 'row' }, h('h1', null, c.name), badge(boot.cards.find((x) => x.id === c.id)?.state), approveButton(c)), c.made && h('p', { class: 'how', 'data-anchor': `${c.name}/怎么做的` }, h('b', { class: 'made' }, c.made.kind), c.made.line, c.model && slot !== 'model' && h('a', { href: link('card', id, 'model') }, '看模型和网格 →')), h('p', { class: 'dim' }, c.brief), c.notes?.length > 0 && h('details', { class: 'about' }, h('summary', null, `你提过的相关意见 ${c.notes.length} 条`), h('ul', null, c.notes.map((n) => h('li', null, h('a', { href: noteLink(n) }, `${n} ${noteTitle(n)}`)))))),
+            h('div', null, h('div', { class: 'row' }, h('h1', null, c.name), badge(boot.cards.find((x) => x.id === c.id)?.state), approveButton(c)), c.made && h('p', { class: 'how', 'data-anchor': `${c.name}/怎么做的` }, h('b', { class: 'made' }, c.made.kind), c.made.line, c.model && slot !== 'model' && h('a', { href: link('card', id, 'model') }, '看模型和网格 →')), h('p', { class: 'dim' }, c.brief), now?.hands && h('div', { class: 'whose-card', 'data-anchor': `${c.name}/谁做的` }, h('small', null, c.hands ? '这张卡' : `最新一版「${now.name}」`), handList(now.hands)), c.notes?.length > 0 && h('details', { class: 'about' }, h('summary', null, `你提过的相关意见 ${c.notes.length} 条`), h('ul', null, c.notes.map((n) => h('li', null, h('a', { href: noteLink(n) }, `${n} ${noteTitle(n)}`)))))),
             variants.length > 0 && slot !== 'model' && h('div', { class: 'variants' }, h('small', null, `拆开看${c.variants.label}`), tabs(variants.map((v) => [v.id, v.name]), slot === 'layers' ? a || c.open || variants[0].id : '', (v) => go('card', id, 'layers', v), c.variants.label))),
         knownBox(c),
         h('nav', { class: 'slots', 'aria-label': '这张卡的格子' }, has.map(([key, name]) => h('a', { href: link('card', id, key), 'aria-current': key === slot ? 'page' : undefined }, name))),
@@ -324,7 +414,7 @@ function concept(c, data) {
         c.missing?.length > 0 && h('div', { class: 'box' }, h('h4', null, NONE), h('ul', null, c.missing.map((m) => h('li', null, inline(m)))))
     ];
 }
-const detail = (v) => h('dl', { class: 'facts' }, fact('改了什么', v.change || NONE), fact('为什么', v.why || NONE), fact('谁验过', v.by || NONE), v.how && fact('怎么做的', v.how), v.commit && dev(`提交 ${v.commit}`));
+const detail = (v) => h('dl', { class: 'facts' }, fact('改了什么', v.change || NONE), fact('为什么', v.why || NONE), made(v), row('谁验过', [inline(v.by || NONE), checked(v)]), v.how && fact('怎么做的', v.how), v.commit && dev(`提交 ${v.commit}`));
 function versions(c, data, a) {
     const list = c.versions;
     const i = a ? Math.min(list.length, Math.max(1, +a)) - 1 : list.length - 1;
@@ -482,7 +572,7 @@ function motions(c, data, a) {
         const both = m.old && picks.withOld;
         return h('div', { class: 'two wide' },
             h('div', null, moves(m.img) ? player([both && { url: `/a/${m.old}`, name: '旧的', anchor: `${at}/旧的` }, { url: `/a/${m.img}`, name: '现在', anchor: `${at}/画面` }].filter(Boolean), { marks: m.marks, start: s, hold: s > 0 }) : view(m.img, m.name, `${at}/画面`), m.old && h('button', { 'aria-pressed': String(!!both), onclick: () => ((picks.withOld = !picks.withOld), draw(true)) }, '和旧的一起放')),
-            h('div', { class: 'box', 'data-anchor': at }, h('h3', null, m.name), h('p', null, inline(m.what || '')), h('dl', { class: 'facts' }, fact('怎么做的', m.how || NONE)), verdicts(at, m.old ? ['旧的'] : [], '段'), codeOf(m.code, data)));
+            h('div', { class: 'box', 'data-anchor': at }, h('h3', null, m.name), h('p', null, inline(m.what || '')), h('dl', { class: 'facts' }, fact('怎么做的', m.how || NONE), made(m)), verdicts(at, m.old ? ['旧的'] : [], '段'), codeOf(m.code, data)));
     });
 }
 function effects(c, data, a) {
@@ -491,7 +581,7 @@ function effects(c, data, a) {
         const old = e.versions?.at(-1);
         return h('div', { class: 'two wide' },
             h('div', null, old?.img && picks.withOld ? compare({ img: old.img, name: old.name, anchor: `${at}/${old.name}` }, { img: e.sheet || e.img, name: '现在', anchor: `${at}/画面` }) : moves(e.img) ? player([{ url: `/a/${e.img}`, name: e.name, anchor: `${at}/画面` }], { marks: e.marks, start: s || e.start, hold: s > 0 }) : view(e.img, e.name, `${at}/画面`), e.sheet && h('details', null, h('summary', null, '一格一格的拼图'), h('figure', { class: 'stage', 'data-anchor': `${at}/拼图` }, pic(e.sheet, `${e.name}的拼图`, true))), old?.img && h('button', { 'aria-pressed': String(!!picks.withOld), onclick: () => ((picks.withOld = !picks.withOld), draw(true)) }, `和旧的比：${old.name}`)),
-            h('div', { class: 'box', 'data-anchor': at }, h('h3', null, e.name), h('p', null, inline(e.what || '')), h('dl', { class: 'facts' }, fact('怎么做的', e.how || NONE)),
+            h('div', { class: 'box', 'data-anchor': at }, h('h3', null, e.name), h('p', null, inline(e.what || '')), h('dl', { class: 'facts' }, fact('怎么做的', e.how || NONE), made(e)),
                 e.params?.length > 0 && h('div', { class: 'scroll' }, h('table', null, h('tr', null, ['参数', '值', '管什么'].map((t) => h('th', null, t))), e.params.map((r) => h('tr', null, r.map((x) => h('td', null, String(x))))))),
                 codeOf(e.code, data), old && h('details', null, h('summary', null, `旧的：${old.name}`), detail(old)), verdicts(at, old ? [`「${old.name}」`] : [], '个')));
     });
@@ -500,7 +590,7 @@ function pitches(c, data, a) {
     return chooser(c, 'pitches', c.pitches, a, (p) => [
         h('p', { class: 'dim' }, p.when), h('div', { class: 'grid big' }, p.options.map((o) => h('div', { class: `box${o.won ? ' won' : ''}`, 'data-anchor': `${c.name}/比稿/${p.name}/${o.name}` },
             moves(o.img) ? h('details', { class: 'clipbox', ontoggle: (e) => e.target.open && e.target.children.length < 2 && e.target.append(player([{ url: `/a/${o.img}`, name: o.name }])) }, h('summary', null, pic(o.still || o.img, o.name), h('span', null, '点开放动画'))) : h('figure', { class: 'stage' }, pic(o.img, o.name, true)),
-            h('div', { class: 'row' }, h('h3', null, o.name), o.won && h('span', { class: 'state ok' }, '选中')), h('dl', { class: 'facts' }, fact('得分和票', o.votes || NONE), fact('评语', o.reason || NONE), fact('谁做的', o.by)), verdicts(`${c.name}/比稿/${p.name}/${o.name}`, [], '稿')))),
+            h('div', { class: 'row' }, h('h3', null, o.name), o.won && h('span', { class: 'state ok' }, '选中')), h('dl', { class: 'facts' }, fact('得分和票', o.votes || NONE), fact('评语', o.reason || NONE), made(o)), verdicts(`${c.name}/比稿/${p.name}/${o.name}`, [], '稿')))),
         h('div', { class: 'box', 'data-anchor': `${c.name}/比稿/${p.name}/结论` }, h('h4', null, '最后怎么定'), h('p', null, inline(p.decision || NONE)), docs(p.docs))
     ]);
 }
@@ -528,7 +618,7 @@ function roundsPage(id, item) {
             it ? h('div', { class: 'box prose', 'data-anchor': at },
                 h('a', { class: 'backlink', href: link('rounds', r.id) }, '‹ 回到清单'), h('h2', null, `${it.id} ${it.title}`), h('div', { class: 'row' }, badge(it.state), it.marks.map((m) => h('span', { class: 'chip' }, inline(m)))),
                 near.length > 0 && h('div', { class: 'row' }, h('small', null, '相关的卡'), near.map((c) => h('a', { class: 'chip', href: link('card', c.id) }, c.name))),
-                h('dl', { class: 'facts' }, fact('现在', it.now || NONE), fact('还差什么', /^[—-]?$/.test(it.waits || '') ? undefined : it.waits), fact('谁做', it.who), fact('谁验过', it.check && `${it.check.name}（${it.check.when}）：${it.check.pass ? '过' : '没过'}${!it.check.pass && it.check.why ? `，${it.check.why}` : ''}`), fact('怎么算过', it.pass)), it.check && docs([{ name: `看「${it.check.name}」全文`, doc: it.check.doc }]), verdicts(at, [], '条'), h('h3', null, '会议记录原文'), md(it.body))
+                h('dl', { class: 'facts' }, fact('现在', it.now || NONE), fact('还差什么', /^[—-]?$/.test(it.waits || '') ? undefined : it.waits), fact('谁做', it.who), fact('谁验过', it.check && `${it.check.name}（${it.check.when}）：${it.check.pass ? '过' : '没过'}${!it.check.pass && it.check.why ? `，${it.check.why}` : ''}`), it.check?.checks?.length > 0 && row('验的人', checked(it.check)), fact('怎么算过', it.pass)), it.check && docs([{ name: `看「${it.check.name}」全文`, doc: it.check.doc }]), verdicts(at, [], '条'), h('h3', null, '会议记录原文'), md(it.body))
                 : h('div', { class: 'box hint' }, '点一条，看你当时的原话、定了什么、现在做到哪。'))
     ];
 }
@@ -603,7 +693,7 @@ function docPage(id, name) {
 }
 
 // ---- which view ----
-const PAGES = { now: ['现在', nowPage], assets: ['资产', assetsPage], rounds: ['迭代', roundsPage], play: ['试玩', playPage] };
+const PAGES = { now: ['现在', nowPage], assets: ['资产', assetsPage], rounds: ['迭代', roundsPage], play: ['试玩', playPage], makers: ['谁做的', makersPage] };
 const read = () => {
     const [page = 'now', ...args] = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean).map((s) => { try { return decodeURIComponent(s); } catch { return s; } });
     return { page, args };
@@ -611,7 +701,7 @@ const read = () => {
 const header = () => {
     const at = boot.now.at;
     const here = { card: 'assets', doc: '' }[route.page] ?? route.page;
-    top.replaceChildren(h('a', { class: 'brand', href: '#/now' }, boot.title), h('nav', { 'aria-label': '四个入口' }, Object.entries(PAGES).map(([k, [name]]) => h('a', { href: link(k), 'aria-current': k === here ? 'page' : undefined }, name))),
+    top.replaceChildren(h('a', { class: 'brand', href: '#/now' }, boot.title), h('nav', { 'aria-label': '几个入口' }, Object.entries(PAGES).map(([k, [name]]) => h('a', { href: link(k), 'aria-current': k === here ? 'page' : undefined }, name))),
         h('button', { class: 'fresh', title: '现在重新读一遍项目', onclick: async (e) => { e.target.textContent = '正在读…'; await api('/api/refresh', { method: 'POST' }).catch(() => {}); await reload(); header(); } }, at ? `更新于${ago(at)}` : '还没读过项目'));
 };
 // what the current view is made of: when that has not changed, a refresh leaves the page alone
@@ -663,7 +753,7 @@ async function open() {
 }
 async function reload() {
     boot = await api('/api/boot');
-    past = null;
+    past = makers = null;
     for (const id of Object.keys(cards)) if (id !== route.args[0]) delete cards[id];
     if (route.page === 'card') cards[route.args[0]] = await api(`/api/card/${encodeURIComponent(route.args[0])}`).catch(() => cards[route.args[0]]);
     listeners.forEach((f) => f());

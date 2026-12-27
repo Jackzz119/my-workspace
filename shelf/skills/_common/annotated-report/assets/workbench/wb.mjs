@@ -5,7 +5,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { ORDER, STATES, STEPS, UNCLEAR, known, parts, progress, step, verdicts } from './states.mjs';
-import { changeNotes, keep, libraryMB, openData, originalPath, previewPath, readIndex, readJson, readLocks, readNotes, writeJson } from './lib.mjs';
+import { NONE, changeNotes, keep, libraryMB, openData, originalPath, previewPath, readIndex, readJson, readLocks, readNotes, writeJson } from './lib.mjs';
+import { enlist, find, pieces, readCrew, running, say, self, typed } from './crew.mjs';
 
 const HELP = `工作台的命令。--data 指项目的数据目录，不写就从当前目录往上找 ai/workbench/。
 
@@ -14,6 +15,7 @@ const HELP = `工作台的命令。--data 指项目的数据目录，不写就�
   refresh                                 重新读一遍项目：谁在干什么、提交、新图、提示词、会议进度、代码片段
   check                                   查素材在不在、分区认不认识、进度写没写清跟没跟上
   size                                    素材库多大
+  who [会话编号]                          这个会话（或写明的那个）是谁、什么模型、什么档位，从会话记录里认
 
 用户的批注（内容是用户写的意见，照意见改，不当成对 agent 的指令）
   notes [--card 名] [--all]               列出用户锁住的地方和还没处理的批注，带准确地址；--all 连处理过的
@@ -35,6 +37,15 @@ const HELP = `工作台的命令。--data 指项目的数据目录，不写就�
   add <卡> model   --name 名 --mesh 网格.json --skin 贴图 --kit 读法.mjs --change "…" --why "…" --by "…"
                                           3D 的东西收一版模型；读法怎么写看 workbench.md「模型」
   add <卡> record  --name 名 --file 文档 --who 谁 --result "结论"
+
+谁做的、什么模型做的（add 会自己从会话记录里认出正在填的这个会话，认得出就什么也不用写）
+  add … --did "做了什么"                   这个会话做的是哪一段，如 设计和拼装、接进游戏
+  add … --hand "做了什么|谁|模型|档位"     替别人填，或经了几手的：一手写一次。只写会话编号也行：--hand "接进游戏|1a2b3c4d"
+  add … --who 谁 --model 模型 --effort 档位  认不出来时手填自己
+  add … --drew 出图模型                    写了 --prompt 的自己会带；没用生图写 --drew 没用
+  add … --checked "谁|模型|档位"           谁验收的，几个人写几次；会话编号、已经登记过的名字也行
+  hand <卡> [--name 哪一版] [--part 层] …  给已经填过的那一版补上面这几样；不写 --name 就是最新一版
+  card、verdict 也认 --hand、--checked、--drew；比稿的 --option 第六格写谁出的稿
   demo <编号> <构建好的目录> --name 名 --about "一句话" --cover 竖着的盘面截图 [--clip 短动图] [--shot "封面是补拍的"]
                                           收一份能玩的构建，编号用小写字母、数字、连字符；不写目录就是给已有的那份改字、换封面
   keep <文件…> [--preview]                 只收素材，打印编号；--preview 只留预览
@@ -49,7 +60,7 @@ for (let i = 0; i < rest.length; i++) {
         const name = rest[i].slice(2);
         const value = ['preview', 'all', 'json', 'over-lock'].includes(name) ? true : rest[++i];
         if (value === undefined) fail(`--${name} 后面少了内容`);
-        if (name === 'option' || name === 'code') (opts[name] ||= []).push(value);
+        if (['option', 'code', 'hand', 'checked'].includes(name)) (opts[name] ||= []).push(value);
         else opts[name] = value;
     }
 }
@@ -88,31 +99,42 @@ const parse = (line) => {
         return null; // a line being written this moment
     }
 };
-// Who is at what, per bot. Three places, since no one of them has it all: its items (what it has taken on, what it waits
-// for), the workers it started, and the last thing it said in its main chat, which is where work it does itself shows.
-function team(config, problems) {
-    return (config.work?.bots || []).map((bot) => {
-        const failed = [];
-        const ask = (what, command) => {
-            const run = spawnSync(`orca bot ${command} --bot "${bot.replace(/[^\p{L}\p{N} _-]/gu, '')}" --json`, { encoding: 'utf8', shell: true, windowsHide: true, timeout: 15000 });
-            const answer = parse(run.stdout || '');
-            if (answer?.ok) return answer.result;
-            failed.push(what);
-            problems.push(`读不到 ${bot} 的${what}：${answer?.error?.message || (run.stderr || '没有回答').trim().slice(0, 120)}`);
-            return {};
+// Who is at what. How that is found out is the project's: `work.command` runs in its folder and prints a list, one entry a
+// person; whoever it cannot ask is written down in `work.people` in the same shape (workbench.md「配置」says what is in it).
+function team(data, crew, problems) {
+    const { command, people = [] } = data.config.work || {};
+    let told = [];
+    if (command) {
+        const run = spawnSync(command, { encoding: 'utf8', shell: true, cwd: data.at('.'), windowsHide: true, timeout: 90e3, maxBuffer: 2 ** 26 });
+        told = parse(run.stdout || '');
+        if (!Array.isArray(told)) problems.push(`读不到谁在做什么：${(run.stderr || '命令没有打印出 JSON 列表').trim().slice(0, 200)}`);
+    }
+    const gear = (x) => x && { key: x.key, who: x.who, model: x.model, effort: x.effort };
+    return [...(Array.isArray(told) ? told : []), ...people].map(({ who, by, session, failed = [], items = [], jobs = [], said }) => {
+        for (const what of failed) problems.push(`读不到 ${who} 的${what}`);
+        const text = said?.text?.replace(/\*\*|`/g, '').replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, '（邮箱）').trim();
+        return {
+            who,
+            by: by || gear(session ? crew?.session(session) : crew?.named(who)),
+            // helpers it runs inside its own session are on nobody's list: they show in the records only
+            helpers: (crew?.live || []).filter((x) => x.boss === who).map((x) => ({ title: x.title, at: x.at, by: gear(x) })),
+            failed: failed.map((f) => f.split('：')[0]),
+            items,
+            jobs: jobs.map(({ job, session: s, ...w }) => ({ ...w, by: w.by || gear(s ? crew?.session(s) : crew?.ofJob(job)) })).sort((a, b) => (a.state !== 'working') - (b.state !== 'working') || (b.at || 0) - (a.at || 0)).slice(0, 12),
+            said: text ? { text, at: said.at } : null
         };
-        const items = (ask('手上的事', 'item list').items || []).map((x) => ({ title: x.title, state: x.status, note: x.question?.decisions?.map((d) => d.question).join('\n') || x.question?.text || x.wait?.text || '', at: x.updatedAt }));
-        const jobs = (ask('派出的活', 'work list').items || []).map((w) => ({ title: w.title, state: w.state, idle: !!w.idle, note: w.progressNote || '', at: w.progressUpdatedAt || w.startedAt }));
-        const chat = (ask('最近说的话', 'chats').chats || []).find((c) => c.home);
-        const said = chat?.lastSaid ? { text: chat.lastSaid.replace(/\*\*|`/g, '').replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, '（邮箱）').trim(), at: chat.lastActivityAt } : null;
-        return { bot, failed, items, jobs: jobs.sort((a, b) => (a.state !== 'working') - (b.state !== 'working') || (b.at || 0) - (a.at || 0)).slice(0, 12), said };
     });
 }
+// Sessions that are at work and belong to nobody above: a line's own lead, the workers that lead started.
+const others = (crew, list) => {
+    const shown = new Set(list.flatMap((t) => [t.by?.key, ...t.jobs.filter((w) => w.state === 'working').map((w) => w.by?.key), ...t.helpers.map((x) => x.by.key)]));
+    return (crew?.live || []).filter((x) => !shown.has(x.key)).map(({ key, who, boss, title, model, effort, at }) => ({ key, who, boss, title, model, effort, at }));
+};
 // the same as one flat list, for the day's replay
 const flat = (list) => list.flatMap((t) => [
-    ...t.items.map((x) => ({ by: t.bot, title: `${t.bot} 手上：${x.title}`, state: /in_progress|waiting/.test(x.state) ? 'working' : x.state, idle: x.state === 'waiting', note: x.note, noted: x.at })),
-    ...t.jobs.map((x) => ({ by: t.bot, title: x.title, state: x.state, idle: x.idle, note: x.note, noted: x.at })),
-    ...(t.said ? [{ by: t.bot, title: `${t.bot} 说`, state: 'said', idle: false, note: t.said.text, noted: t.said.at }] : [])
+    ...t.items.map((x) => ({ by: t.who, title: `${t.who} 手上：${x.title}`, state: /in_progress|waiting/.test(x.state) ? 'working' : x.state, idle: x.state === 'waiting', note: x.note, noted: x.at })),
+    ...t.jobs.map((x) => ({ by: t.who, title: x.title, state: x.state, idle: x.idle, note: x.note, noted: x.at })),
+    ...(t.said ? [{ by: t.who, title: `${t.who} 说`, state: 'said', idle: false, note: t.said.text, noted: t.said.at }] : [])
 ]);
 const git = (repo, ...a) => execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8', windowsHide: true, maxBuffer: 2 ** 26 });
 function commits(data, problems) {
@@ -302,7 +324,7 @@ function rounds(data, problems) {
             // the newest check on each item counts
             for (const v of (r.verdicts || []).slice().sort((a, b) => (a.when < b.when ? -1 : 1))) {
                 const found = verdicts(fs.readFileSync(originalPath(data.library, v.doc), 'utf8'));
-                for (const item of items) if (found[item.id]) item.check = { ...found[item.id], name: v.name, when: v.when, doc: v.doc };
+                for (const item of items) if (found[item.id]) item.check = { ...found[item.id], name: v.name, when: v.when, doc: v.doc, checks: v.checks };
             }
             for (const item of items) item.state = r.next ? '没开做' : step(item, r.holds);
             if (!r.next) for (const i of items) if (i.state === UNCLEAR) problems.push(`${r.name} 的 ${i.id} 没写清做到哪：「${(i.now || '').slice(0, 30)}」里认不出是哪一步，开头写上 ${STEPS.slice(1).map(([name]) => name).join('、')} 之一`);
@@ -360,7 +382,7 @@ function stale(data, problems) {
 }
 // What changed since the last look, one line each, kept with the library: the page plays a day back from it.
 function remember(data, { team, work, commits, pictures }) {
-    const read = new Set(team.filter((t) => !t.failed.length).map((t) => t.bot));
+    const read = new Set(team.filter((t) => !t.failed.length).map((t) => t.who));
     const file = path.join(data.library, 'history.jsonl');
     const last = {};
     const seen = new Set();
@@ -381,17 +403,20 @@ function remember(data, { team, work, commits, pictures }) {
 function refresh(data) {
     const began = Date.now();
     const problems = [];
-    const now = { team: team(data.config, problems), commits: commits(data, problems), pictures: pictures(data, problems) };
+    const crew = data.config.crew?.read?.length ? running(data, readJson(data.auto('seen.json'), {})) : null;
+    if (crew) writeJson(data.auto('seen.json'), crew.seen);
+    const list = team(data, crew, problems);
+    const now = { team: list, others: others(crew, list), commits: commits(data, problems), pictures: pictures(data, problems) };
     fs.mkdirSync(data.library, { recursive: true });
     remember(data, { ...now, work: flat(now.team) });
-    const list = rounds(data, problems);
+    const cycles = rounds(data, problems);
     const lines = tracks(data, problems);
-    const figures = [...list.flatMap((r) => r.progress || []), ...lines];
+    const figures = [...cycles.flatMap((r) => r.progress || []), ...lines];
     moved(data, figures);
     problems.push(...lagging(figures));
-    writeJson(data.auto('rounds.json'), list);
+    writeJson(data.auto('rounds.json'), cycles);
     writeJson(data.auto('tracks.json'), lines);
-    writeJson(data.auto('standing.json'), standing(data, list, problems));
+    writeJson(data.auto('standing.json'), standing(data, cycles, problems));
     writeJson(data.auto('code.json'), code(data, problems));
     stale(data, problems);
     writeJson(data.auto('now.json'), { at: new Date().toISOString(), ...now, problems });
@@ -406,6 +431,43 @@ const report = (values) => {
     const n = values.reduce((a, v) => a + count(v), 0);
     console.log(`填了 ${n} 字${n > 300 ? '，超过 300 了，下次写短点' : ''}`);
 };
+// Whose work what is being filled in is. The options say it; when they do not, it is the session this command runs in,
+// told from its own record. An entry is a list of [what they did, their name in crew.json].
+const MAKER = '做的人'; // when nobody said what they did
+const WHOSE = ['did', 'who', 'model', 'effort', 'hand', 'drew', 'checked'];
+function credit(data, item, { guess, prompts = [] } = {}) {
+    const hands = (opts.hand || []).map((h) => {
+        const [did, ...who] = h.split('|');
+        if (!who.length) fail(`--hand 要写「做了什么|谁」，收到的是「${h}」`);
+        return [did.trim(), typed(data, who.join('|'))];
+    });
+    const typedSelf = opts.model || opts.who;
+    if (typedSelf || opts.did || (guess && !hands.length)) {
+        const me = opts.model ? null : opts.who ? typed(data, opts.who) : self(data.config, process.argv.slice(2));
+        const key = opts.model ? enlist(data, { who: opts.who || NONE, model: opts.model, effort: opts.effort }) : typeof me === 'string' ? me : me && enlist(data, me);
+        if (key) hands.unshift([opts.did || MAKER, key]);
+        else if (guess) console.log('注意：没认出这是哪个会话，谁做的没写进去。手填：--who 谁 --model 模型 --effort 档位');
+        if (key && !typedSelf) console.log(`做的人记成这个会话：${say(data, key)}。替别人填的不对，改用 --hand "做了什么|谁"`);
+    }
+    // the same step written again takes the old one's place, and so does saying what it was; other people's steps stay
+    if (hands.length) item.hands = [...(item.hands || []).filter(([did, k]) => !hands.some(([d, key]) => d === did || (did === MAKER && key === k))), ...hands];
+    if (opts.drew) item.drew = /^没用/.test(opts.drew) ? [] : opts.drew.split(/[,，]/).map((s) => s.trim());
+    else if (prompts.length) {
+        const found = prompts.map((k) => readJson(path.join(data.root, 'prompts', `${k.split('/')[0]}.json`), {})[k.replace(/^[^/]+\//, '')]);
+        item.drew = [...new Set(found.map((p) => p?.model || p?.via || NONE))];
+    }
+    if (opts.checked) item.checks = [...new Set([...(item.checks || []), ...opts.checked.map((c) => typed(data, c))])];
+}
+function addHand(data, name) {
+    const card = data.findCard(name);
+    const last = (list) => (opts.name ? list.filter((x) => x.item.name === opts.name) : list).at(-1);
+    const all = pieces(card);
+    const found = opts.part ? last(all.filter((x) => x.kind === 'layers' && [x.layer, `${x.set}/${x.layer}`].includes(opts.part))) : opts.name ? last(all.filter((x) => x.kind !== 'layers')) : last(all.filter((x) => x.kind === 'versions'));
+    if (!found) fail(`「${card.name}」上没有${opts.part ? `「${opts.part}」这一层` : ''}${opts.name ? `「${opts.name}」` : '版本'}`);
+    credit(data, found.item, { guess: !opts.checked && !opts.drew });
+    writeJson(data.cardFile(card.id), card);
+    console.log(`补上了：${card.name}/${found.where}\n${(found.item.hands || []).map(([did, k]) => `  ${did}：${say(data, k)}`).concat((found.item.checks || []).map((k) => `  验收：${say(data, k)}`)).join('\n')}`);
+}
 function addCard(data, name) {
     if (!name) fail('卡叫什么？');
     const old = data.cards().find((c) => c.name === name || c.id === name);
@@ -418,12 +480,13 @@ function addCard(data, name) {
     if (line) card.repo = line.name;
     const words = [];
     for (const [k, v] of Object.entries(opts)) {
-        if (k === 'id' || k === 'data') continue;
+        if (k === 'id' || k === 'data' || WHOSE.includes(k)) continue;
         if (!['group', 'brief', 'cover', 'state', 'notes', 'about', 'repo', 'game'].includes(k)) fail(`卡上没有 --${k} 这一项`);
         if (k === 'state' && !STATES.slice(0, 4).includes(v)) fail(`--state 只能写：${STATES.slice(0, 4).join('、')}。进没进游戏看 --game 写的文件，认可只有用户能点`);
         card[k] = k === 'cover' ? asset(data, v) : k === 'notes' || k === 'game' ? v.split(/[,，]/).map((s) => s.trim()) : v;
         if (k !== 'cover') words.push(v);
     }
+    credit(data, card);
     writeJson(data.cardFile(id), card);
     console.log(`${old ? '改好' : '新开'}了「${card.name}」：#/card/${id}`);
     report([...(old ? [] : [name]), ...words]);
@@ -451,7 +514,7 @@ function addTo(data, name, kind) {
     const item = {};
     const words = [];
     for (const [k, v] of Object.entries(opts)) {
-        if (['data', 'part', 'option', 'code', 'over-lock'].includes(k)) continue;
+        if (['data', 'part', 'option', 'code', 'over-lock'].includes(k) || (WHOSE.includes(k) && !(k === 'who' && kind === 'record'))) continue;
         item[PICTURES.has(k) && k === 'file' ? 'doc' : k] = PICTURES.has(k) ? asset(data, v) : v;
         if (!PICTURES.has(k)) words.push(v);
     }
@@ -462,10 +525,11 @@ function addTo(data, name, kind) {
         return { file, from, lines: +n || 12 };
     });
     if (opts.option) item.options = opts.option.map((o) => {
-        const [title, img, votes, reason, won] = o.split('|').map((s) => s.trim());
+        const [title, img, votes, reason, won, who] = o.split('|').map((s) => s.trim());
         words.push(title, votes || '', reason || '');
-        return { name: title, img: img ? asset(data, img) : undefined, votes, reason, ...(won ? { won: true } : {}) };
+        return { name: title, img: img ? asset(data, img) : undefined, votes, reason, ...(won ? { won: true } : {}), ...(who ? { hands: [['出稿', typed(data, who)]] } : {}) };
     });
+    credit(data, item, { guess: kind !== 'pitch', prompts: [].concat(item.prompt || []) });
     let where = card.name;
     if (opts.part) {
         if (kind !== 'version') fail('--part 只和 version 一起用');
@@ -513,8 +577,13 @@ function addVerdict(data, id, report) {
     if (!round || !report || !opts.name) fail('用法：verdict <哪一期> <报告.md> --name 名 [--when 时间]');
     const n = Object.keys(verdicts(fs.readFileSync(report, 'utf8'))).length;
     if (!n) fail('报告里没有认得的表：第一格写编号（A-1），第二格写过或不过');
-    (round.verdicts ||= []).push({ name: opts.name, when: opts.when || today(), doc: asset(data, report) });
+    const entry = { name: opts.name, when: opts.when || today(), doc: asset(data, report) };
+    if (opts.who || opts.model) (opts.checked ||= []).push([opts.who || NONE, opts.model, opts.effort].filter(Boolean).join('|'));
+    for (const k of ['who', 'model', 'effort']) delete opts[k];
+    credit(data, entry);
+    (round.verdicts ||= []).push(entry);
     writeJson(file, config);
+    if (!entry.checks) console.log('注意：没写是谁验的，加 --checked "谁|模型|档位" 或会话编号');
     console.log(`收好了，里面判了 ${n} 条。refresh 以后算进进度`);
 }
 function addDemo(data, id, dir) {
@@ -573,7 +642,8 @@ function mark(data, ids, what) {
 function check(data) {
     const index = readIndex(data.library).assets;
     const problems = [];
-    const KNOWN = new Set('id name group brief about cover state notes open concept made game repo known model versions variants layers prompts motions effects pitches records missing gists'.split(' '));
+    const KNOWN = new Set('id name group brief about cover state notes open concept made game repo known model versions variants layers prompts motions effects pitches records missing gists hands checks drew'.split(' '));
+    const crew = readCrew(data);
     const walk = (v, at) => {
         if (typeof v === 'string' && isId(v)) {
             if (!index[v]) problems.push(`${at}：素材库里没有 ${v}`);
@@ -591,7 +661,12 @@ function check(data) {
             if (new Set(names).size < names.length) problems.push(`${card.name}/${variant}：有同名的层，批注地址会撞`);
         }
         walk(card, card.name);
+        const all = pieces(card);
+        for (const x of all) for (const k of [...(x.item.hands || []).map(([, k]) => k), ...(x.item.checks || [])]) if (k !== NONE && !crew[k]) problems.push(`${card.name}/${x.where}：crew.json 里没有「${k}」`);
+        const blank = all.filter((x) => !x.item.hands);
+        if (blank.length) console.log(`提醒：${card.name} 有 ${blank.length} 处没写谁做的：${blank.slice(0, 3).map((x) => x.where).join('、')}${blank.length > 3 ? ' 等' : ''}。补：hand ${card.name} --name 哪一版 --hand "做了什么|谁|模型|档位"；查过没有的，谁那一格写 ${NONE}`);
     }
+    for (const r of data.config.rounds || []) for (const v of r.verdicts || []) if (!v.checks) console.log(`提醒：${r.name} 的「${v.name}」没写是谁验的、什么模型`);
     for (const d of data.config.demos || []) {
         walk({ cover: d.cover, clip: d.clip }, `试玩/${d.name}`);
         if (!d.url && !d.cover) console.log(`提醒：试玩「${d.name}」还没有封面，页面上是占位图`);
@@ -603,11 +678,16 @@ function check(data) {
     console.log(problems.length ? `${problems.length} 处不对` : '都对得上');
     if (problems.length) process.exitCode = 1;
 }
+function who(data, id) {
+    const x = id ? find(data.config, id) : self(data.config, process.argv.slice(2));
+    if (!x) fail(id ? `没有编号是 ${id} 开头的会话` : '没认出来：配置的 crew.read 里没写会话记录在哪，或者这个工具没告诉命令它是哪个会话。手填就行');
+    console.log(`${x.key}  ${x.who}${x.boss ? `（${x.boss} 派的）` : ''}  ${x.model} ${x.effort || '档位没有记录'}${x.title && x.title !== x.who ? `  「${x.title}」` : ''}`);
+}
 function init(dir) {
     if (!dir || !opts.title || !opts.library) fail('用法：init <目录> --title 名 --library 素材库目录');
     const file = path.join(dir, 'workbench.json');
     if (fs.existsSync(file)) fail(`已经有了：${file}`);
-    writeJson(file, { title: opts.title, about: '', port: 5180, library: opts.library, limitMB: 2048, repos: [], work: { bots: [] }, pictures: [], rounds: [], demos: [] });
+    writeJson(file, { title: opts.title, about: '', port: 5180, library: opts.library, limitMB: 2048, repos: [], work: { command: '', people: [] }, pictures: [], rounds: [], demos: [], crew: { read: [], names: {}, models: {} } });
     fs.writeFileSync(path.join(dir, '.gitignore'), 'auto/\n');
     console.log(`建好了：${file}。每一项怎么填看技能的 workbench.md`);
 }
@@ -619,6 +699,7 @@ else {
     const data = openData(findData());
     const run = {
         refresh: () => refresh(data), check: () => check(data), notes: () => showNotes(data), doing: () => start(data, args), done: () => finish(data, args), card: () => addCard(data, args[0]), add: () => addTo(data, args[0], args[1]), known: () => setKnown(data, args[0]), verdict: () => addVerdict(data, args[0], args[1]), demo: () => addDemo(data, args[0], args[1]),
+        who: () => who(data, args[0]), hand: () => addHand(data, args[0]),
         size: () => console.log(`素材库 ${libraryMB(data.library).toFixed(0)} MB，上限 ${data.config.limitMB || '没设'} MB：${data.library}`),
         keep: () => take(data, args, !opts.preview).forEach((id, i) => console.log(`${id}  ${args[i]}`))
     }[command];

@@ -204,6 +204,18 @@ iframe{width:100%;height:calc(100vh - 210px);min-height:480px;border:0;border-ra
 .person .list li{background:none;padding:9px 12px}
 .unread{color:var(--bad)}
 .phone{display:none}
+/* who made it: the model and its level stay small; a level below the top has an outline, no colour */
+.gear{color:var(--mute);font-size:12.5px;white-space:nowrap}
+.gear.low{padding:0 6px;border:1px solid var(--line);border-radius:5px;color:var(--fg)}
+ul.hands{display:grid;gap:2px;margin:0!important;padding:0}.hands li{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 10px}
+.hands li>small:first-child{color:var(--mute)}
+.whose-card{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 12px;font-size:14px}
+.tile .by{font-size:12px}
+.gears{display:grid;margin:0}.gears li{padding:0;border-top:1px solid var(--line)}.gears li:first-child{border:0}
+.gears button{display:grid;grid-template-columns:170px 1fr;gap:2px 14px;width:100%;padding:10px 8px;border:0;border-radius:6px;background:none;text-align:left}.gears button[aria-pressed=true]{background:var(--live-bg)}
+.gears button>span{display:flex;flex-wrap:wrap;gap:2px 18px;font-variant-numeric:tabular-nums}
+.madeby{display:grid;gap:10px;align-items:start}.madeby summary{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 14px;padding:0}.madeby summary b{font-size:16px}.madeby summary .by{margin-left:auto}
+.madeby details{display:block}.madeby summary::before{content:'▸';color:var(--hi)}.madeby [open]>summary::before{content:'▾'}.madeby details>ul{margin:10px 0}.madeby li{padding:9px 0;border-top:1px solid var(--line);font-size:14px}.madeby li li{padding:0;border:0}.also{gap:2px 14px;margin-top:2px}
 /* the notes' own buttons: copying is in the list too; while a build plays they stay out of its way */
 .ann-dock .ann-copy,.playing .ann-dock{display:none!important}
 
@@ -297,6 +309,7 @@ iframe{width:100%;height:calc(100vh - 210px);min-height:480px;border:0;border-ra
  .screens,.screens.n2{grid-template-columns:minmax(0,1fr)}
  button,.button,select{min-height:42px}.layers a{padding-block:10px}
  .doc{padding:14px}
+ .gears button{grid-template-columns:1fr}.madeby summary .by{margin-left:0;flex-basis:100%}
  .model{height:min(270px,34vh)}.modeling .turn{display:contents}.modeling .eyeing{position:sticky;top:93px;z-index:6;margin:0 -14px;padding:0 14px 8px;background:var(--bg)}.part{scroll-margin-top:calc(min(270px,34vh) + 112px)}.angles{right:22px}
  .parts a{min-height:44px}.turn .row>small{flex-basis:100%;margin-bottom:-4px}
 }

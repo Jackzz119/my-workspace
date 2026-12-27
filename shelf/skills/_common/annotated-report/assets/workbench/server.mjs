@@ -11,6 +11,7 @@ import { spawn } from 'node:child_process';
 import { subject } from './text.js';
 import { markOf, stateOf } from './states.mjs';
 import { HERE, changeNotes, keep, openData, originalPath, previewPath, readIndex, readJson, readApprovals, readLocks, readNotes, setApproval, setLock, writeJson } from './lib.mjs';
+import { pieces, readCrew, settings } from './crew.mjs';
 
 const TYPES = {
     '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -102,8 +103,8 @@ export function serve(dataDir) {
         const fresh = openData(data.root);
         const auto = readJson(data.auto('standing.json'), {});
         const approved = readApprovals(data);
-        const cards = fresh.cards().map((c) => ({ id: c.id, name: c.name, ...standing(c, auto, approved), group: c.group, repo: c.repo || fresh.config.repos?.[0]?.name || '', brief: c.brief, cover: c.cover, made: c.made?.kind, notes: c.notes || [], versions: (c.versions || []).length, latest: (c.versions || []).at(-1)?.when }));
-        const out = { title: fresh.config.title, about: fresh.config.about, cards, demos: fresh.config.demos || [], now: readJson(data.auto('now.json'), {}), rounds: readJson(data.auto('rounds.json'), []), tracks: readJson(data.auto('tracks.json'), []), notify: { who: fresh.config.notify?.who, minutes: wait / 60e3, failed: unsent }, notes: readNotes(data), locks: readLocks(data) };
+        const cards = fresh.cards().map((c) => ({ id: c.id, name: c.name, ...standing(c, auto, approved), group: c.group, repo: c.repo || fresh.config.repos?.[0]?.name || '', brief: c.brief, cover: c.cover, made: c.made?.kind, notes: c.notes || [], versions: (c.versions || []).length, latest: (c.versions || []).at(-1)?.when, hands: c.hands || pieces(c).filter((x) => x.kind === 'versions').at(-1)?.item.hands }));
+        const out = { title: fresh.config.title, about: fresh.config.about, cards, demos: fresh.config.demos || [], now: readJson(data.auto('now.json'), {}), rounds: readJson(data.auto('rounds.json'), []), tracks: readJson(data.auto('tracks.json'), []), notify: { who: fresh.config.notify?.who, minutes: wait / 60e3, failed: unsent }, notes: readNotes(data), locks: readLocks(data), crew: readCrew(data), ...settings(fresh.config) };
         return { rev: revision(), port, ...out, assets: sizes(out) };
     };
     const standing = (card, auto, approved) => {
@@ -272,6 +273,10 @@ export function serve(dataDir) {
         }
         if (where === '/api/boot') return send(res, 200, boot());
         if (where === '/api/notes') return send(res, 200, readNotes(data));
+        if (where === '/api/makers') {
+            const cards = openData(data.root).cards();
+            return send(res, 200, cards.flatMap((c) => pieces(c).map(({ item, ...x }) => ({ ...x, card: c.id, name: item.name, hands: item.hands, drew: item.drew, checks: item.checks }))));
+        }
         if (where === '/api/history') {
             const log = path.join(data.library, 'history.jsonl');
             const events = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).slice(-3000).map((l) => JSON.parse(l)) : [];
