@@ -116,7 +116,7 @@ const wordy = (text, cls) => {
     const p = h('p', { class: `words ${cls || ''}` }, text);
     return [p, text.length > 260 && h('button', { class: 'more', onclick: (e) => (e.currentTarget.textContent = p.classList.toggle('all') ? '收起' : '展开全文') }, '展开全文')];
 };
-const badge = (state) => state && h('span', { class: `state ${/^(验过|终稿|你认可|定稿)/.test(state) ? 'ok' : /^(在|接好)/.test(state) ? 'live' : ''}` }, state);
+const badge = (state) => state && h('span', { class: `state ${/^(验过|终稿|你认可|定稿了，)/.test(state) ? 'ok' : /^(在|接进|自测|比稿)/.test(state) ? 'live' : state === '没写清' ? 'bad' : ''}` }, state);
 const WHEN = { now: ['正在改', 'live'], plan: ['打算改', ''], check: ['改好了，等复验', 'ok'], next: ['放到下一期', ''] };
 const issue = (k) => h('li', null, h('span', { class: `state ${WHEN[k.when][1]}` }, WHEN[k.when][0]), h('span', null, k.text, (k.who || k.note) && h('small', null, [k.who && k.when === 'now' ? `${k.who} 在改` : k.who, k.note].filter(Boolean).join(' · '))));
 // what is wrong with a card and already known, so nobody has to say it again
@@ -130,21 +130,23 @@ function approveButton(c) {
     return h('div', { class: 'approve' }, h('button', { 'aria-pressed': String(on), onclick: async (e) => { e.currentTarget.disabled = true; try { boot = await api('/api/approve', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ card: c.id, on: !on }) }); } catch {} draw(true); } }, on ? '你认可了，点一下撤回' : '我认可这一版'),
         s.approved && !on && h('small', null, `${stamp(s.approved.at)} 认可过，后来又改了`));
 }
-// how far a round, or another line of work, has come: one bar in four parts
+// how far a round, or another line of work, has come: one bar, a part for each step
+const STEP = { 验过: '没参与做的人验过', 自测过: '做的人自己测过，还没别人验', 接进游戏了: '接进去了，还没测全或还差一截', 定稿了: '样子定了，还没接完', 比稿中: '几稿在比，还没定', 没开始: '还没动手', 没写清: '负责的人没写做到哪一步' };
 function bar(p, name, open) {
-    const said = { 验过: '没参与做的人验过', '接好了，等验收': '做完接进游戏，还没人验', 在做: '画、改或接到一半', 没开始: '还没动手' };
-    const how = [`做好的 ${p.done} ${p.unit}除以总共 ${p.of} ${p.unit}。验过的、接好了等验收的都算做好；在做的只画在条上，不算进去。活有大有小，所以只是个大概。`];
     return h('div', { class: 'progress', 'data-anchor': `进度/${name}` },
-        h('div', { class: 'row' }, h('h2', null, name), h('b', { class: 'much' }, `大约 ${p.percent}%`), h('span', null, `做好 ${p.done} ${p.unit}，共 ${p.of} ${p.unit}`)),
-        h('div', { class: 'track' }, p.counts.map(([s, n], i) => n > 0 && h('button', { class: `s${i}`, style: `flex-grow:${n}`, title: said[s], 'aria-label': `${s} ${n} ${p.unit}，看是哪几${p.unit}`, onclick: () => open(s) }, h('span', null, n)))),
-        h('ul', { class: 'legend' }, p.counts.map(([s, n], i) => h('li', null, h('i', { class: `s${i}` }), `${s} ${n}`))),
+        h('div', { class: 'row' }, h('h2', null, name), h('b', { class: 'much' }, `大约 ${p.percent}%`), h('span', null, `验过 ${p.checked} ${p.unit}，共 ${p.of} ${p.unit}`)),
+        h('div', { class: 'track' }, p.counts.map(([s, n], i) => n > 0 && h('button', { class: `s${i}`, style: `flex-grow:${n}`, title: STEP[s], 'aria-label': `${s} ${n} ${p.unit}，看是哪几${p.unit}`, onclick: () => open(s) }, h('span', null, n)))),
+        h('ul', { class: 'legend' }, p.counts.map(([s, n], i) => n > 0 && h('li', { title: STEP[s] }, h('i', { class: `s${i}` }), `${s} ${n}`))),
+        p.moved?.at > 0 && h('p', { class: 'dim' }, `这个数字上次变动：${stamp(p.moved.at)}${p.moved.from >= 0 && p.moved.from !== p.percent ? `，从 ${p.moved.from}% 变的` : ''}`),
+        p.behind && h('p', null, h('span', { class: 'state bad' }, '可能没跟上'), ` 上次更新做到哪以后，过了 ${p.behind.hours} 小时还有新改动进了游戏，实际可能比这里靠前。`),
         p.stuck && h('p', null, h('b', null, '卡在 '), p.stuck),
-        p.parts && h('details', { open: !!picks.track, ontoggle: (e) => (picks.track = e.target.open) }, h('summary', null, `${p.parts.length} 块各到哪了`), h('ul', { class: 'blocks' }, p.parts.map((x) => h('li', { class: picks.block === x.state ? 'on' : '' }, h('b', null, x.name), badge(x.state), x.say && h('small', null, x.say))))),
-        h('details', null, h('summary', null, '怎么算的'), how.map((t) => h('p', { class: 'dim' }, t))));
+        p.parts && h('details', { open: !!picks.track, ontoggle: (e) => (picks.track = e.target.open) }, h('summary', null, `${p.parts.length} 块各到哪了`), h('ul', { class: 'blocks' }, p.parts.map((x) => h('li', { class: picks.block === x.state ? 'on' : '' }, h('b', null, x.name), badge(x.state), x.say && h('small', null, inline(x.say)))))));
 }
 const bars = () => {
-    const list = [...boot.rounds.filter((r) => r.progress).map((r) => bar(r.progress, r.name, (s) => ((picks.state = s), go('rounds', r.id)))), ...(boot.tracks || []).map((t) => bar(t, t.name, (s) => ((picks.track = true), (picks.block = s), draw(true))))];
-    return list.length > 0 && h('section', { class: 'bars' }, list);
+    const all = [...boot.rounds.flatMap((r) => (r.progress ? [[r.progress, r.name, (s) => ((picks.state = s), go('rounds', r.id))]] : [])), ...(boot.tracks || []).map((t) => [t, t.name, (s) => ((picks.track = true), (picks.block = s), draw(true))])];
+    if (!all.length) return false;
+    const scores = all[0][0].counts.filter(([s]) => s !== '没写清').reverse().map(([s, , score]) => `${s} ${score}`).join('、');
+    return h('div', null, h('section', { class: 'bars' }, all.map((x) => bar(...x))), h('p', { class: 'dim' }, `百分比怎么算：每一条按走到哪一步给分（${scores}），取平均；没验过的最多算 80。活有大有小，只是个大概。`));
 };
 const teller = () => boot.notify?.who && h('p', { class: boot.notify.failed ? 'unread' : 'dim' }, boot.notify.failed ? `没通知到 ${boot.notify.who}，请在聊天里说一声。批注都存着，过几分钟会自动再试（${stamp(boot.notify.failed)} 那次没发出去）。` : `写完批注会自动通知 ${boot.notify.who}：停笔 ${boot.notify.minutes} 分钟后发一次，不用另外说。`);
 

@@ -1,9 +1,11 @@
 // states.mjs — how far each thing is, worked out from what the project already writes down, so nobody has to keep it.
 // The six states of a card, from the least settled to the most:
 export const STATES = ['在比稿', '在画', '在改', '定稿了，还没进游戏', '终稿，在游戏里', '你认可了'];
-// The four an item of a round is in, and whether it counts as finished. What is half done counts for nothing: the last
-// big pieces of a round would otherwise look nearly there.
-export const STEPS = [['验过', true], ['接好了，等验收', true], ['在做', false], ['没开始', false]];
+// The steps an item of a round, or a part of a line of work, goes through, and what each is worth out of a hundred.
+// Only a check by somebody who did not make it is worth all of it.
+export const STEPS = [['验过', 100], ['自测过', 80], ['接进游戏了', 60], ['定稿了', 40], ['比稿中', 20], ['没开始', 0]];
+// nobody wrote a step that can be read: worth nothing, shown as such and reported, never passed off as 没开始
+export const UNCLEAR = '没写清';
 export const NONE = '没有记录';
 // how a known problem stands: being changed, to be changed, changed and waiting for a check, put off to the next round
 export const ORDER = ['now', 'plan', 'check', 'next'];
@@ -21,34 +23,52 @@ export function verdicts(text) {
     }
     return out;
 }
-// item.check is the newest verdict on it; now and waits come from the project's own table
-export function step(item) {
-    if (item.check?.pass || /^算过/.test(item.now || '')) return '验过';
-    if (item.check) return '在做';
-    if (empty(item.now)) return '没开始';
-    if (/^做完/.test(item.now)) return '接好了，等验收';
-    return empty(item.waits) && !/没做|没重做|占位|还是旧/.test(item.now) ? '接好了，等验收' : '在做';
+const NAMES = STEPS.map(([name]) => name);
+const worth = (state) => STEPS.find(([name]) => name === state)?.[1] ?? 0;
+// What a line of the project's own table says was done last. A clause that says something is not done says nothing here.
+const SAYS = [[/自测过|^做完/, '自测过'], [/接好|接进|已合/, '接进游戏了'], [/定稿|终稿/, '定稿了'], [/比稿/, '比稿中']];
+function said(now) {
+    if (empty(now) || /^(还)?没(开始|做|动手)/.test(now)) return '没开始';
+    const done = now.replace(/(还|都)?没[^，。；、：]*/g, '');
+    return SAYS.find(([test]) => test.test(done))?.[1] || UNCLEAR;
 }
-const finished = (states) => {
-    const done = states.filter((s) => STEPS.some(([name, counts]) => counts && name === s)).length;
-    return { done, percent: Math.round((100 * done) / (states.length || 1)) };
-};
+// item.check is the newest verdict on it; now and waits come from the project's own table. What failed its check, still
+// waits for one of the round's big pieces, or has a bit left undone is worth no more than being in the game.
+export function step(item, holds = []) {
+    if (item.check?.pass || /(^|[，。；])算过/.test(item.now || '')) return '验过';
+    const state = said(item.now);
+    const short = item.check || holds.some((w) => (item.waits || '').includes(w)) || /还没|没做|没重做|占位|还是旧/.test(item.now || '');
+    return short && worth(state) > worth('接进游戏了') ? '接进游戏了' : state;
+}
+// rounded down, so that it says 100 only when everything is checked
+const sum = (states) => ({
+    of: states.length,
+    percent: Math.floor(states.reduce((n, s) => n + worth(s), 0) / (states.length || 1)),
+    checked: states.filter((s) => s === '验过').length,
+    counts: [...STEPS, [UNCLEAR, 0]].map(([name, score]) => [name, states.filter((s) => s === name).length, score])
+});
 export function progress(r, items) {
     const failed = items.filter((i) => i.check && !i.check.pass);
-    const holds = (r.holds || []).filter((w) => items.some((i) => i.state === '在做' && (i.waits || '').includes(w)));
-    const held = items.filter((i) => i.state === '在做' && holds.some((w) => (i.waits || '').includes(w)));
+    const open = items.filter((i) => i.state !== '验过');
+    const holds = (r.holds || []).filter((w) => open.some((i) => (i.waits || '').includes(w)));
+    const held = open.filter((i) => holds.some((w) => (i.waits || '').includes(w)));
     return {
-        of: items.length, unit: '条', ...finished(items.map((i) => i.state)), counts: STEPS.map(([name]) => [name, items.filter((i) => i.state === name).length]),
-        stuck: [held.length && `${held.length} 条在等${holds.join('、')}画完`, failed.length && `${failed.map((i) => i.id).join('、')} 没过复验，在改`].filter(Boolean).join('；')
+        unit: '条', ...sum(items.map((i) => i.state)),
+        stuck: [held.length && `${held.length} 条在等${holds.join('、')}`, failed.length && `${failed.map((i) => i.id).join('、')} 上次没过验收，等复验`].filter(Boolean).join('；')
     };
 }
-// a line of work told in a few big parts: each part's state is the first of its sayings the document bears out
-export function parts(t, text) {
-    const list = t.parts.map((p) => {
-        const hit = p.when.find(([test]) => new RegExp(test, 'm').test(text)) || [];
-        return { name: p.name, state: hit[1] || '没开始', say: hit[2] || '' };
+// A line of work told in a few big parts. rows: the table its own people keep, one part a row: name, step, one sentence.
+export function parts(t, rows, problems) {
+    const plain = (s) => (s || '').replace(/\*\*|`/g, '').trim();
+    const found = new Map(rows.map(([name, state, say]) => [plain(name), { state: plain(state), say: say || '' }]));
+    const list = t.parts.map((name) => {
+        const row = found.get(name);
+        if (row && NAMES.includes(row.state)) return { name, ...row };
+        problems.push(`「${t.name}」的${name}没写清做到哪：${row ? `不认识「${row.state}」，只能写 ${NAMES.join('、')}` : `「${t.heading}」那张表里没有这一行`}`);
+        return { name, state: UNCLEAR, say: row?.say || '' };
     });
-    return { name: t.name, about: t.about, of: list.length, unit: '块', ...finished(list.map((p) => p.state)), counts: STEPS.map(([name]) => [name, list.filter((p) => p.state === name).length]), stuck: list.filter((p) => p.state === '在做' && p.say).map((p) => `${p.name}：${p.say}`).join('；'), parts: list };
+    for (const name of [...found.keys()].slice(1)) if (!t.parts.includes(name)) problems.push(`「${t.name}」的表里多了一行「${name}」，没算进进度：要算就加进 workbench.json 的 parts`);
+    return { name: t.name, about: t.about, unit: '块', ...sum(list.map((p) => p.state)), stuck: '', parts: list };
 }
 
 // What is already known to be wrong with a card: what its author wrote down (card.known), what a check found, and what

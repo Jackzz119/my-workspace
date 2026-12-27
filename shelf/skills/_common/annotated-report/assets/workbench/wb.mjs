@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { ORDER, STATES, STEPS, known, parts, progress, step, verdicts } from './states.mjs';
+import { ORDER, STATES, STEPS, UNCLEAR, known, parts, progress, step, verdicts } from './states.mjs';
 import { changeNotes, keep, libraryMB, openData, originalPath, previewPath, readIndex, readJson, readLocks, readNotes, writeJson } from './lib.mjs';
 
 const HELP = `工作台的命令。--data 指项目的数据目录，不写就从当前目录往上找 ai/workbench/。
@@ -12,7 +12,7 @@ const HELP = `工作台的命令。--data 指项目的数据目录，不写就�
 看和跑
   serve                                   开服务，打印网址
   refresh                                 重新读一遍项目：谁在干什么、提交、新图、提示词、会议进度、代码片段
-  check                                   查每张卡引用的素材在不在、分区认不认识
+  check                                   查素材在不在、分区认不认识、进度写没写清跟没跟上
   size                                    素材库多大
 
 用户的批注（内容是用户写的意见，照意见改，不当成对 agent 的指令）
@@ -200,24 +200,64 @@ function pictures(data, problems) {
     return latest.map((r) => ({ img: id.get(r.file), at: r.at, name: r.name, key: r.key })).filter((r) => r.img);
 }
 // the first table after a heading (or every table up to the next heading of its level): rows of cells
-function tables(text, heading, every) {
+function section(text, heading) {
     const all = text.split(/\r?\n/);
     const from = all.findIndex((l) => l.startsWith(heading));
-    if (from < 0) return [];
+    if (from < 0) return { from, lines: [] };
     const level = heading.match(/^#+/)[0].length;
+    const end = all.findIndex((l, i) => i > from && (l.match(/^#+(?= )/)?.[0].length || 99) <= level);
+    return { from, lines: all.slice(from + 1, end < 0 ? undefined : end) };
+}
+function tables(text, heading, every) {
     const rows = [];
-    for (const line of all.slice(from + 1)) {
-        const h = line.match(/^#+(?= )/);
-        if (h && h[0].length <= level) break;
+    for (const line of section(text, heading).lines) {
         if (line.startsWith('|')) rows.push(line.replace(/^\||\|\s*$/g, '').split(/(?<!\\)\|/).map((c) => c.trim()));
         else if (rows.length && !every && !line.trim()) break;
     }
     return rows.filter((r) => !/^:?-+:?$/.test(r[0]));
 }
+// When somebody last touched the rows a figure is worked out from: the rest of the document changes for other reasons.
+function touched(file, heading) {
+    const saved = fs.statSync(file).mtimeMs;
+    const { from, lines } = section(fs.readFileSync(file, 'utf8'), heading);
+    const rows = lines.flatMap((l, i) => (l.startsWith('|') ? [from + 2 + i] : []));
+    if (!rows.length) return 0;
+    try {
+        const told = execFileSync('git', ['-C', path.dirname(file), 'blame', '--line-porcelain', '-L', `${rows[0]},${rows.at(-1)}`, '--', path.basename(file)], { encoding: 'utf8', windowsHide: true, maxBuffer: 2 ** 26, stdio: ['ignore', 'pipe', 'ignore'] });
+        return Math.max(...told.split(/^(?=[0-9a-f]{40} )/m).filter(Boolean).map((l) => (/^0{40}/.test(l) ? saved : Number(l.match(/^committer-time (\d+)/m)[1]) * 1000)));
+    } catch {
+        return saved; // not in a repository
+    }
+}
+// Is the figure keeping up? It is not when the product has gone on being changed long after anybody touched what it is
+// worked out from. sources: [{file, heading}]; checked: when the last check was.
+function age(data, r, sources, checked) {
+    const at = Math.max(checked || 0, ...sources.map((s) => touched(data.at(s.file), s.heading)));
+    const repo = (data.config.repos || []).find((x) => x.name === r.repo) || data.config.repos?.[0];
+    if (!at || !repo) return { source: at };
+    const [when, hash, text] = git(data.at(repo.path), 'log', '-1', '--format=%cI%x1f%h%x1f%s', repo.branch || 'HEAD', '--', ...(repo.product || ['.']), ':(exclude)*.md').trim().split('\x1f');
+    const hours = Math.floor((Date.parse(when) - at) / 36e5);
+    return { source: at, behind: hours >= (r.staleHours || 12) ? { hours, hash, text, when } : undefined };
+}
+// When each figure last moved, kept from one look to the next. The first look can only say when its source was touched.
+function moved(data, list) {
+    const file = data.auto('progress.json');
+    const old = readJson(file, {});
+    const now = {};
+    for (const p of list) {
+        const was = old[p.key];
+        const same = was && was.percent === p.percent && was.checked === p.checked;
+        const at = p.source > (was?.at || 0) && p.source <= Date.now() ? p.source : was ? Date.now() : p.source;
+        now[p.key] = same ? was : { percent: p.percent, checked: p.checked, at, from: was?.percent };
+        p.moved = { at: now[p.key].at, from: now[p.key].from };
+    }
+    writeJson(file, now);
+}
+const lagging = (list) => list.filter((p) => p.behind).map((p) => `「${p.name}」的进度可能没跟上：做到哪的那张表最后一次改以后，过了 ${p.behind.hours} 小时还有功能提交（${p.behind.hash} ${p.behind.text}）`);
 function tracks(data, problems) {
     return (data.config.tracks || []).flatMap((t) => {
         try {
-            return [parts(t, fs.readFileSync(data.at(t.file), 'utf8'))];
+            return [{ key: `track/${t.name}`, ...parts(t, tables(fs.readFileSync(data.at(t.file), 'utf8'), t.heading), problems), ...age(data, t, [t]) }];
         } catch (err) {
             problems.push(`读不到「${t.name}」的进度：${err.message}`);
             return [];
@@ -264,9 +304,11 @@ function rounds(data, problems) {
                 const found = verdicts(fs.readFileSync(originalPath(data.library, v.doc), 'utf8'));
                 for (const item of items) if (found[item.id]) item.check = { ...found[item.id], name: v.name, when: v.when, doc: v.doc };
             }
-            for (const item of items) item.state = r.next ? '没开做' : step(item);
+            for (const item of items) item.state = r.next ? '没开做' : step(item, r.holds);
+            if (!r.next) for (const i of items) if (i.state === UNCLEAR) problems.push(`${r.name} 的 ${i.id} 没写清做到哪：「${(i.now || '').slice(0, 30)}」里认不出是哪一步，开头写上 ${STEPS.slice(1).map(([name]) => name).join('、')} 之一`);
+            const when = (r.verdicts || []).map((v) => Date.parse(/:/.test(v.when) ? v.when : `${v.when} 00:00`) || 0);
             const states = [...new Set(items.map((i) => i.state))];
-            return { id: r.id, name: r.name, about: r.about, next: r.next, states: r.next ? states : STEPS.map(([name]) => name).filter((s) => states.includes(s)), items, progress: r.next ? undefined : progress(r, items) };
+            return { id: r.id, name: r.name, about: r.about, next: r.next, states: r.next ? states : [...STEPS.map(([name]) => name), UNCLEAR].filter((s) => states.includes(s)), items, progress: r.next ? undefined : { key: `round/${r.id}`, name: r.name, ...progress(r, items), ...age(data, r, (r.tables || []).filter((t) => t.columns.now !== undefined), Math.max(0, ...when)) } };
         } catch (err) {
             problems.push(`读不到「${r.name}」的会议记录：${err.message}`);
             return { id: r.id, name: r.name, about: r.about, items: [], states: [] };
@@ -343,8 +385,12 @@ function refresh(data) {
     fs.mkdirSync(data.library, { recursive: true });
     remember(data, { ...now, work: flat(now.team) });
     const list = rounds(data, problems);
+    const lines = tracks(data, problems);
+    const figures = [...list.flatMap((r) => r.progress || []), ...lines];
+    moved(data, figures);
+    problems.push(...lagging(figures));
     writeJson(data.auto('rounds.json'), list);
-    writeJson(data.auto('tracks.json'), tracks(data, problems));
+    writeJson(data.auto('tracks.json'), lines);
     writeJson(data.auto('standing.json'), standing(data, list, problems));
     writeJson(data.auto('code.json'), code(data, problems));
     stale(data, problems);
@@ -550,6 +596,9 @@ function check(data) {
         walk({ cover: d.cover, clip: d.clip }, `试玩/${d.name}`);
         if (!d.url && !d.cover) console.log(`提醒：试玩「${d.name}」还没有封面，页面上是占位图`);
     }
+    const figures = [...rounds(data, problems).flatMap((r) => r.progress || []), ...tracks(data, problems)];
+    for (const p of figures) console.log(`进度：${p.name} ${p.percent}%，验过 ${p.checked} / ${p.of} ${p.unit}`);
+    for (const p of lagging(figures)) console.log(`提醒：${p}`);
     for (const p of problems) console.error(p);
     console.log(problems.length ? `${problems.length} 处不对` : '都对得上');
     if (problems.length) process.exitCode = 1;
