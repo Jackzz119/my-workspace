@@ -1,7 +1,9 @@
 # 规矩的出处与取舍
 
 > 什么时候读：用户问某条规矩的依据，或要更新本技能时。执行任务时不用读。
-> 最近一次核对：2026-11-28。标★的是对照实验，其余是官方文档、厂商自述或一线经验。数值只说明方向，不当阈值用。
+> 最近一次核对：2026-11-28；模型和 effort 那几条是 2026-12-27。标★的是对照实验，其余是官方文档、厂商自述或一线经验。数值只说明方向，不当阈值用。
+
+目录：用户定的 · 规矩 → 出处 · effort 的原文 · 来源打架时怎么取的 · 自己实测的（两次）· 没找到依据的
 
 ## 用户定的（改要先问用户）
 
@@ -19,6 +21,8 @@
 
 用户 2026-12-10：「现在更新规则是，过程中不需要提供annotation报告，用户只看最终报告，除非用户要求中间报告进度」。12-09 那条的「全部做完再出最终版」不变，改掉的是过程中可以先发进度报告的做法（SKILL.md 第 1 条、closeout.md 第 3 节、presets.md「分区迭代」）。
 
+用户 2026-12-27：「我要的是质量，额度基本不考虑，除非我提出了，在我不特意规定用什么模型的时候agent可以自己定」：派活写明模型和 effort、开工后核一次、按活分档（flow.md「模型和 effort 怎么定」）；这一条把 11-28 之后写的「开发和测试与主会话同档」换掉了，因为主会话自己档位低时子会话会悄悄跟着低。同一天定的还有：比稿可以交给团队定稿（presets.md 第 5 节）、中途改主意怎么办、进度怎么报（都在 flow.md）。
+
 ## 规矩 → 出处
 
 | 规矩 | 出处 | 取了什么 |
@@ -35,7 +39,10 @@
 | 空操作抽查 | ★ <https://arxiv.org/abs/2606.28430> | 能看到验收测试就会对着它做 |
 | 三轮封顶、只审改动、过了就停 | <https://claude.dev/blog/solving-code-review-at-anthropic/>、<https://claude.dev/blog/how-the-claude-code-team-thinks-about-verification/>、★ <https://arxiv.org/abs/2607.24604> | 循环不收敛；强制多改一轮正确率反降；结论绑提交 |
 | 测试与评审两把椅子 | <https://bun.com/blog/bun-in-rust>、<https://cognition.com/blog/multi-agents-working> | 评审只看改动并假定有错；先试跑几处再铺开 |
-| 比稿不由 agent 选优胜 | ★ <https://arxiv.org/abs/2607.17531> | 外部判据有用，LLM 裁判会丢掉对的 |
+| 用户挑的比稿，不由 agent 选优胜 | ★ <https://arxiv.org/abs/2607.17531> | 外部判据有用，LLM 裁判会丢掉对的 |
+| 团队定稿的比稿，做稿的人不给自己投票，加一位冷看 | ★ <https://arxiv.org/abs/2404.13076>；做法本身是用户 2026-12-27 定的 | 模型会认出并偏爱自己写的；定稿靠逐条过评判标准，不靠选优胜 |
+| 最高档不是每件事都更好 | <https://platform.claude.com/docs/en/build-with-claude/effort>（2026-12-27 打开核对） | 见下面「effort 的原文」 |
+| 派活写明、开工后核 | <https://developers.openai.com/codex/subagents.md>、<https://github.com/openai/codex/issues/32587>（2026-12-27 打开核对） | 不写就继承上一级的模型和 effort；那条 issue 报的是写明了也被悄悄忽略，查时还没关，只是用户报告，官方没确认 |
 | 先写测试要点名受影响的测试 | ★ <https://arxiv.org/abs/2603.17973> | 光说「按 TDD 做」回归反升 |
 | 换脑继续 | ★ <https://arxiv.org/abs/2610.07447> | 保留文件、清空对话 |
 | 常见失败的占比 | ★ <https://arxiv.org/abs/2503.13657> | 重复步骤、说做不一、认不出完成、验错、没验全 |
@@ -50,6 +57,20 @@
 | LLM 评审只作补充 | ★ <https://arxiv.org/abs/2306.05685>、★ <https://arxiv.org/abs/2404.13076> | 和人的一致率高但有位置、冗长、偏爱自己等偏差；确定性检查优先 |
 | 任务不可分时多开会话会卡在同一处 | <https://www.anthropic.com/engineering/building-c-compiler> | 靠认领与锁分活；不可分时全员撞同一个 bug、互相覆盖 |
 | Codex 四种子会话与限制 | <https://learn.chatgpt.com/docs/agent-configuration/subagents>、<https://learn.chatgpt.com/docs/build-skills>、openai/codex 源码 | 见 host-codex.md |
+
+## effort 的原文（Anthropic，2026-12-27 核对）
+
+只有下面这些型号有这句话，别的型号不能直接套；型号换代就重新打开原文看。
+
+| 型号 | 原文怎么说最高一档（`max`） |
+| --- | --- |
+| Claude Fable 5.2、Mythos 5.2 | 「It runs slower and costs more than at `xhigh`, often for only a small gain」；大部分提升在 `high` 就有了，再往上不均匀、看任务 |
+| Claude Opus 4.7（4.8 沿用同一份） | 「On most workloads `max` adds significant cost for relatively small quality gains, and on some structured-output or less intelligence-sensitive tasks it can lead to overthinking」。「想过头」只在这里写到 |
+| Claude Sonnet 5.6 | 先试 `high`、`xhigh`，再试 `max`：「can use many more tokens for no gain」 |
+| Claude Haiku 5.5 | `xhigh`、`max` 只在自己测出质量提升时用 |
+| Claude Opus 5.6 | 没有专门说 `max`；建议从默认的 `medium` 起，质量提升值这个价再往上调 |
+
+官方的起步建议按质量和花费一起算，多数型号从 `medium` 或 `high` 起；本技能的档位表比它高，是用户定的「要质量、额度基本不考虑」。
 
 ## 来源打架时怎么取的
 
