@@ -114,6 +114,8 @@ metadata:
 
 用户要一个常驻页面看项目进展、一样东西是怎么一层层做出来的、翻旧版、对着某一层写意见时用（用户 2026-12-25 定）。壳在 `assets/workbench/`，项目只填数据；建、填、读批注都先读 [workbench.md](workbench.md)。项目里已有 `ai/workbench/` 的，做完一版素材就用它的命令记一条，开工前用 `notes` 看有没有给自己的批注。每定稿、接好或验过一样，在同一次提交里改它的状态，页面上的百分比靠它；主管报进度前先核对，规矩见 [workbench.md 的「进度百分比」](workbench.md#进度百分比)。
 
+**工作台首先给用户看所有正在干活的 agent 现在做到哪**，半成品也算，不只放成品和开发记录（用户 2026-12-29 定）。建工作台、新开一条线、派活之前先读 [workbench-rules.md](workbench-rules.md)：怎么当场接进来、半成品怎么收、资产和试玩版要写明什么、批注报告和会议记录怎么分。
+
 ## 固定目录
 
 `ai/annotation/`：会议记录，一场会议一份，入库。它在 frontmatter 的 `metadata.shelf-scaffold` 里声明，`shelf init` / `shelf sync` 会在项目里建出来。报告源稿和成品不放这里。
