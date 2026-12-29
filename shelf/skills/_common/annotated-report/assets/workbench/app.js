@@ -1,20 +1,51 @@
 // app.js — the workbench page. Views are drawn from /api/boot and /api/card/<id>; the address bar says which view, so
 // every part has a link. Every part also carries data-anchor, its fixed address: a note written on it brings that
 // address to whoever handles it.
-import { h, inline, md, subject } from './text.js';
+import { NOTE, noteId, tooLong } from './line.js';
+import { put } from './parts.js';
+import { h, inline, md, nameOf, orSay, subject } from './text.js';
 import { colorOf, current, release, viewer } from './model.js';
+import { askView, linked, mount, plainly, sayLine, stepLine, whole } from './overview.js';
 import { isPlaying, moment, player, seekTo, stopAll } from './player.js';
+import { reports } from './report.js';
+import { fromOf, isDrawn, rowOf } from './ways.js';
+import { arrive, forget, leave, showBack } from './trail.js';
 
-const api = async (url, opts = {}) => {
+const api = async (url, opts = {}, tries = 0) => {
     const res = await fetch(url, { ...opts, headers: { 'x-workbench': '1', ...opts.headers } });
+    // a command is writing at this moment: a little later
+    if (res.status === 503 && tries < 5) return new Promise((ok) => setTimeout(ok, 1500)).then(() => api(url, opts, tries + 1));
     const body = await res.json();
-    if (!res.ok) throw new Error(body.error || res.statusText);
+    if (body?.unread === true && !res.ok) shut(true);
+    // `gone`: the note is no longer what it was for the reader. `final`: asked again it would say the same
+    if (!res.ok) throw Object.assign(new Error(body.error || res.statusText), { gone: body.gone, now: body.now, final: res.status === 507 || (res.status >= 400 && res.status < 500 && ![408, 423, 429].includes(res.status)) });
     return body;
+};
+// The file with the notes cannot be read: what is on the page stays, nothing more is saved, and what is typed is a draft
+const SHUT = '现在存不了：批注的文件坏了，读不出来。这段先留成草稿，修好了再存';
+// nobody there: no answer at all, or one that is not the workbench's
+const unheard = (err) => err instanceof TypeError || err instanceof SyntaxError;
+const offline = (on) => {
+    const moved = !!health.off !== on;
+    health.off = on;
+    if (route.page === 'overview') over?.tick(); // each time: somebody may have been writing at the last one
+    if (!moved) return;
+    header();
+    if (route.page === 'card') catchUp();
+    for (const b of document.querySelectorAll('.approve button')) b.disabled = on;
+};
+const shut = (on) => {
+    if (health.unread === on || !boot) return;
+    health.unread = on;
+    window.__annotateShut = on ? SHUT : '';
+    theReports.shut(window.__annotateShut);
+    header();
 };
 const main = document.querySelector('main');
 const top = document.querySelector('.top');
 const NONE = '没有记录';
 let boot;
+const health = {}; // of the workbench itself: { off, refreshing, newer, other, unread }, and the version this page came from (shell)
 let cards = {}; // card id → what /api/card said
 let route;
 let drawn = '';
@@ -39,7 +70,7 @@ const moves = (id) => (size(id).frames || 1) > 1;
 const pic = (id, alt, full) => {
     if (!id) return h('span', { class: 'nopic' }, '没有图');
     const s = size(id);
-    if (s.missing) return h('span', { class: 'nopic' }, '素材不见了');
+    if (s.missing) return h('span', { class: 'nopic' }, '没找到这张图');
     return h('img', { src: `/${full ? 'a' : 'p'}/${id}`, alt: alt || '', loading: 'lazy', decoding: 'async', width: s.w, height: s.h });
 };
 const view = (id, alt, anchor) => (moves(id) ? player([{ url: `/a/${id}`, name: alt, anchor }]) : h('figure', { class: 'stage', 'data-anchor': anchor }, pic(id, alt, true)));
@@ -135,29 +166,33 @@ const wordy = (text, cls) => {
     const p = h('p', { class: `words ${cls || ''}` }, text);
     return [p, text.length > 260 && h('button', { class: 'more', onclick: (e) => (e.currentTarget.textContent = p.classList.toggle('all') ? '收起' : '展开全文') }, '展开全文')];
 };
-const badge = (state) => state && h('span', { class: `state ${/^(验过|终稿|你认可|定稿了，)/.test(state) ? 'ok' : /^(在|接进|自测|比稿)/.test(state) ? 'live' : state === '没写清' ? 'bad' : ''}` }, state);
-const WHEN = { now: ['正在改', 'live'], plan: ['打算改', ''], check: ['改好了，等复验', 'ok'], next: ['放到下一期', ''] };
-const issue = (k) => h('li', null, h('span', { class: `state ${WHEN[k.when][1]}` }, WHEN[k.when][0]), h('span', null, k.text, (k.who || k.note) && h('small', null, [k.who && k.when === 'now' ? `${k.who} 在改` : k.who, k.note].filter(Boolean).join(' · '))));
+// the project's own words (presets.mjs): what the pages and the states are called, which colour a state has
+const L = () => boot.look;
+const W = () => boot.look.words;
+const toneOf = (state) => L().states.find((s) => s.name === state)?.tone || L().tones.find(([find]) => new RegExp(find).test(state))?.[1] || '';
+const badge = (state) => state && h('span', { class: `state ${toneOf(state)}` }, state);
+const WHEN = { now: ['正在改', 'live'], plan: ['打算改', ''], check: ['改好了，等复验', 'ok'], next: ['', ''] };
+const issue = (k) => h('li', null, h('span', { class: `state ${WHEN[k.when][1]}` }, WHEN[k.when][0] || W().put), h('span', null, k.text, (k.who || k.note) && h('small', null, [k.who && k.when === 'now' ? `${k.who} 在改` : k.who, k.note].filter(Boolean).join(' · '))));
 // what is wrong with a card and already known, so nobody has to say it again
 function knownBox(c) {
     const s = boot.cards.find((x) => x.id === c.id);
     return h('section', { class: 'box known', 'data-anchor': `${c.name}/已经知道的问题` }, h('h2', null, '已经知道的问题'), s.known.length ? h('ul', null, s.known.map(issue)) : h('p', { class: 'dim' }, '没有。看到哪里不对，直接提。'));
 }
 function approveButton(c) {
+    if (!L().approve) return false;
     const s = boot.cards.find((x) => x.id === c.id);
     const on = !!s.approved?.holds;
-    return h('div', { class: 'approve' }, h('button', { 'aria-pressed': String(on), onclick: async (e) => { e.currentTarget.disabled = true; try { boot = await api('/api/approve', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ card: c.id, on: !on }) }); } catch {} draw(true); } }, on ? '你认可了，点一下撤回' : '我认可这一版'),
+    return h('div', { class: 'approve' }, h('button', { 'aria-pressed': String(on), disabled: health.off, onclick: async (e) => { const b = e.currentTarget; b.disabled = true; try { boot = await api('/api/approve', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ card: c.id, on: !on }) }); } catch (err) { if (unheard(err)) offline(true); else b.disabled = false; return b.parentElement.append(h('small', { class: 'wrong', role: 'alert' }, unheard(err) ? '没存上：工作台没开着' : `没存上：${err.message}`)); } draw(true); } }, on ? '你认可了，点一下撤回' : '我认可这一版'),
         s.approved && !on && h('small', null, `${stamp(s.approved.at)} 认可过，后来又改了`));
 }
 // how far a round, or another line of work, has come: one bar, a part for each step
-const STEP = { 验过: '没参与做的人验过', 自测过: '做的人自己测过，还没别人验', 接进游戏了: '接进去了，还没测全或还差一截', 定稿了: '样子定了，还没接完', 比稿中: '几稿在比，还没定', 没开始: '还没动手', 没写清: '负责的人没写做到哪一步' };
 function bar(p, name, open) {
     return h('div', { class: 'progress', 'data-anchor': `进度/${name}` },
         h('div', { class: 'row' }, h('h2', null, name), h('b', { class: 'much' }, `大约 ${p.percent}%`), h('span', null, `验过 ${p.checked} ${p.unit}，共 ${p.of} ${p.unit}`)),
-        h('div', { class: 'track' }, p.counts.map(([s, n], i) => n > 0 && h('button', { class: `s${i}`, style: `flex-grow:${n}`, title: STEP[s], 'aria-label': `${s} ${n} ${p.unit}，看是哪几${p.unit}`, onclick: () => open(s) }, h('span', null, n)))),
-        h('ul', { class: 'legend' }, p.counts.map(([s, n], i) => n > 0 && h('li', { title: STEP[s] }, h('i', { class: `s${i}` }), `${s} ${n}`))),
+        h('div', { class: 'track' }, p.counts.map(([s, n], i) => n > 0 && h('button', { class: `s${i}`, style: `flex-grow:${n}`, title: L().tips[s], 'aria-label': `${s} ${n} ${p.unit}，看是哪几${p.unit}`, onclick: () => open(s) }, h('span', null, n)))),
+        h('ul', { class: 'legend' }, p.counts.map(([s, n], i) => n > 0 && h('li', { title: L().tips[s] }, h('i', { class: `s${i}` }), `${s} ${n}`))),
         p.moved?.at > 0 && h('p', { class: 'dim' }, `这个数字上次变动：${stamp(p.moved.at)}${p.moved.from >= 0 && p.moved.from !== p.percent ? `，从 ${p.moved.from}% 变的` : ''}`),
-        p.behind && h('p', null, h('span', { class: 'state bad' }, '可能没跟上'), ` 上次更新做到哪以后，过了 ${p.behind.hours} 小时还有新改动进了游戏，实际可能比这里靠前。`),
+        p.behind && h('p', null, h('span', { class: 'state bad' }, '可能没跟上'), ` 上次更新做到哪以后，过了 ${p.behind.hours} 小时还有新改动${W().into}，实际可能比这里靠前。`),
         p.stuck && h('p', null, h('b', null, '卡在 '), p.stuck),
         p.parts && h('details', { open: !!picks.track, ontoggle: (e) => (picks.track = e.target.open) }, h('summary', null, `${p.parts.length} 块各到哪了`), h('ul', { class: 'blocks' }, p.parts.map((x) => h('li', { class: picks.block === x.state ? 'on' : '' }, h('b', null, x.name), badge(x.state), x.say && h('small', null, inline(x.say)))))));
 }
@@ -167,7 +202,7 @@ const bars = () => {
     const scores = all[0][0].counts.filter(([s]) => s !== '没写清').reverse().map(([s, , score]) => `${s} ${score}`).join('、');
     return h('div', null, h('section', { class: 'bars' }, all.map((x) => bar(...x))), h('p', { class: 'dim' }, `百分比怎么算：每一条按走到哪一步给分（${scores}），取平均；没验过的最多算 80。活有大有小，只是个大概。`));
 };
-const teller = () => boot.notify?.who && h('p', { class: boot.notify.failed ? 'unread' : 'dim' }, boot.notify.failed ? `没通知到 ${boot.notify.who}，请在聊天里说一声。批注都存着，过几分钟会自动再试（${stamp(boot.notify.failed)} 那次没发出去）。` : `写完批注会自动通知 ${boot.notify.who}：停笔 ${boot.notify.minutes} 分钟后发一次，不用另外说。`);
+const teller = () => boot.say && h('p', { class: 'dim' }, '批注只存在这里，不会自动通知谁。写好了在聊天里说一声，才会有人来处理。');
 
 // two pictures of the same thing: side by side, one wiped over the other, or swapping in place
 function compare(a, b) {
@@ -221,7 +256,7 @@ function person(t) {
         over.length > 0 && h('details', null, h('summary', null, `以前派出去、已经交了的 ${over.length} 步`), h('ul', { class: 'list' }, over.map((w) => doing(t, w, '派出去的活')))));
 }
 const people = (list) => [
-    h('p', { class: 'dim' }, '「这一步交了」只是那一次派的活交了，整期做到哪看', h('a', { href: link('rounds') }, '迭代'), '。各人自己动手、又没登记的活，这里只看得到最近说的一句。'),
+    h('p', { class: 'dim' }, '「这一步交了」只是那一次派的活交了，整期做到哪看', h('a', { href: link('rounds') }, L().names.rounds), '。各人自己动手、又没登记的活，这里只看得到最近说的一句。'),
     h('div', { class: 'people' }, list.map(person)),
     boot.now.others?.length > 0 && h('section', { class: 'box', 'data-anchor': '现在/其他会话' }, h('h3', null, '其他正在动的会话'), h('p', { class: 'dim' }, '上面几位的名单里没有的：多半是哪条线的主管自己派的人。'), h('ul', { class: 'list' }, boot.now.others.map((x) => h('li', { 'data-anchor': `现在/其他会话/${x.title || x.who}` }, h('div', { class: 'row' }, h('b', null, x.who), x.title && x.title !== x.who && h('small', null, x.title), x.boss && h('small', null, `${x.boss} 派的`), gear(x), h('small', null, ago(x.at)))))))
 ];
@@ -271,7 +306,7 @@ function nowPage(tab = 'work') {
     };
     return [
         bars(),
-        h('section', null, h('div', { class: 'row bar' }, h('h2', null, '资产'), lines()), teller(), h('div', { class: 'grid' }, ofLine().map(cardTile))),
+        h('section', null, h('div', { class: 'row bar' }, h('h2', null, L().names.assets), lines()), teller(), h('div', { class: 'grid' }, ofLine().flatMap(tileOf))),
         h('section', null, tabs([['work', '谁在做什么', asks ? `等你 ${asks} 件` : undefined], ['made', '最近产物'], ['changes', '最近改动'], ['replay', '回放'], ['notes', '我的批注', open.length]], tab, (t) => go('now', t), '看哪一样'), lists[tab]?.() || empty('没有这一页')),
         n.problems?.length > 0 && h('details', { class: 'dim' }, h('summary', null, `有 ${n.problems.length} 处没读到`), h('ul', null, n.problems.map((p) => h('li', null, p))))
     ];
@@ -281,14 +316,15 @@ const lineNames = () => [...new Set(boot.cards.map((c) => c.repo))];
 const lineNow = () => (lineNames().includes(picks.line) ? picks.line : lineNames()[0]);
 const ofLine = () => boot.cards.filter((c) => c.repo === lineNow());
 const lines = () => lineNames().length > 1 && tabs(lineNames().map((n) => [n, n, boot.cards.filter((c) => c.repo === n).length]), lineNow(), (n) => ((picks.line = n), (picks.group = ''), draw(true)), '哪一版的');
-const cardTile = (c) => h('a', { class: 'tile', href: link('card', c.id), 'data-anchor': c.name }, h('span', { class: 'cover' }, pic(c.cover, c.name)), badge(c.state), h('b', null, c.name), c.known.length > 0 && h('small', null, `已知 ${c.known.length} 处问题${c.known.some((k) => k.when === 'now') ? '，有的正在改' : ''}`), c.made && h('span', { class: 'made' }, c.made), h('small', null, c.brief), c.hands?.length > 0 && h('small', { class: 'by', title: c.hands.map(([did, k]) => `${did}：${boot.crew[k]?.who || NONE} ${gearName(boot.crew[k])}`).join('\n') }, gearsOf(c.hands)));
+const cardTile = (c) => h('a', { class: 'tile', href: link('card', c.id), 'data-anchor': c.name }, h('span', { class: 'cover' }, pic(c.cover, c.name)), badge(c.state), h('b', null, c.name), c.known.length > 0 && h('small', null, `已知 ${c.known.length} 处问题${c.known.some((k) => k.when === 'now') ? '，有的正在改' : ''}`), c.made && h('span', { class: 'made' }, c.made), h('small', null, c.brief), c.hands?.length > 0 && !(L().made === false && c.hands.every(([, k]) => !boot.crew[k]?.model)) && h('small', { class: 'by', title: c.hands.map(([did, k]) => `${did}：${boot.crew[k]?.who || NONE} ${gearName(boot.crew[k])}`).join('\n') }, gearsOf(c.hands)));
+const tileOf = (c) => orSay(c, boot.overview?.refs, () => [cardTile(c)]);
 function notesList() {
     const whole = h('div', { class: 'row' }, h('button', { onclick: () => window.__annotate?.note() }, '写一条整体的话'));
     const locks = boot.locks?.length > 0 && h('details', { open: true }, h('summary', null, `锁住的 ${boot.locks.length} 处`), h('ul', { class: 'list' }, boot.locks.map((l) => h('li', { class: 'row' }, lockButton(l.addr, '处'), h('a', { href: l.view }, l.addr), h('small', null, ago(l.at))))));
     if (!boot.notes.length) return [empty('还没有批注。点右下角「批注」，再点页面上任何一处就能写。'), whole, locks];
     const sorted = [...boot.notes].sort((a, b) => (a.state === 'done') - (b.state === 'done') || (b.pos || 0) - (a.pos || 0));
     return [whole, locks, h('ul', { class: 'list' }, sorted.map((n) => h('li', null,
-        h('div', { class: 'row' }, h('span', { class: `state ${n.state === 'done' ? 'ok' : n.who ? 'live' : ''}` }, n.state === 'done' ? '处理过，看看对不对' : n.who ? `${n.who} 在改` : '等处理'), n.tag && h('b', null, n.tag), n.plan && h('span', { class: 'chip' }, n.plan === 'next' ? '记到下一期' : '这一期就改'), n.view ? h('a', { href: n.view }, n.addr || '整体留言') : n.addr || '整体留言', h('small', null, ago(n.at))),
+        h('div', { class: 'row' }, h('span', { class: `state ${n.state === 'done' ? 'ok' : n.who ? 'live' : ''}` }, n.state === 'done' ? '处理过，看看对不对' : n.who ? `${n.who} 在改` : '等处理'), n.tag && h('b', null, n.tag), n.plan && h('span', { class: 'chip' }, n.plan === 'next' ? W().next : W().now), n.view ? h('a', { href: n.view }, n.addr || '整体留言') : n.addr || '整体留言', h('small', null, ago(n.at))),
         n.note && n.note !== n.tag && h('p', null, n.note),
         n.reply && h('p', { class: 'reply' }, `回复：${n.reply}`))))];
 }
@@ -301,10 +337,10 @@ function assetsPage() {
     const fill = () => {
         const q = (picks.search || '').trim().toLowerCase();
         const found = ofLine().filter((c) => (now === '全部' || c.group === now) && (!q || [c.name, c.brief, c.state, ...c.notes].join(' ').toLowerCase().includes(q)));
-        grid.replaceChildren(...(found.length ? found.map(cardTile) : [empty('没找到')]));
+        grid.replaceChildren(...(found.length ? found.flatMap(tileOf) : [empty(ofLine().length ? '没找到' : `还没有${L().names.assets}`)]));
     };
     fill();
-    return [h('div', { class: 'row bar' }, h('h1', null, '资产'), lines()), h('div', { class: 'row bar' }, tabs(groups.map((g) => [g, g]), now, (g) => ((picks.group = g), draw(true)), '哪一类'), h('input', { type: 'search', placeholder: '找名字、状态或 A-3', value: picks.search || '', 'aria-label': '找资产', oninput: (e) => ((picks.search = e.target.value), fill()) })), grid];
+    return [h('div', { class: 'row bar' }, h('h1', null, L().names.assets), lines()), h('div', { class: 'row bar' }, tabs(groups.map((g) => [g, g]), now, (g) => ((picks.group = g), draw(true)), W().group), h('input', { type: 'search', placeholder: W().find, value: picks.search || '', 'aria-label': W().findIn, oninput: (e) => ((picks.search = e.target.value), fill()) })), grid];
 }
 
 // ---- 谁做的 ----
@@ -326,7 +362,7 @@ const gearKey = (e) => `${e?.model || ''}|${e?.effort || ''}`;
 function makersPage() {
     if (!makers) {
         api('/api/makers').then((r) => ((makers = batches(r)), draw(true)), () => {});
-        return [h('h1', null, '谁做的'), empty('正在读…')];
+        return [h('h1', null, L().names.makers), empty('正在读…')];
     }
     const P = (picks.makers ||= { line: '', want: 'all', gear: '' });
     const card = new Map(boot.cards.map((c) => [c.id, c]));
@@ -358,7 +394,7 @@ function makersPage() {
             h('div', { class: 'row also' }, b.drew && h('small', null, `出图：${drewText(b.drew)}`), b.checks.size > 0 && h('small', null, '验收：', [...b.checks].map((k, i) => [i > 0 && '，', boot.crew[k]?.who || NONE, ' ', gear(boot.crew[k])]))));
     };
     return [
-        h('div', { class: 'row bar' }, h('h1', null, '谁做的'), lineNames().length > 1 && tabs([['', '全部'], ...lineNames().map((n) => [n, n])], P.line, (n) => set({ line: n }), '哪一版的')),
+        h('div', { class: 'row bar' }, h('h1', null, L().names.makers), lineNames().length > 1 && tabs([['', '全部'], ...lineNames().map((n) => [n, n])], P.line, (n) => set({ line: n }), '哪一版的')),
         h('p', { class: 'dim' }, `每一版经过谁的手、用的什么模型和档位。档位从低到高：${boot.efforts.join('、')}。出图的模型另外写，不和它们混在一起。`),
         h('div', { class: 'box' }, h('ul', { class: 'gears' }, table.map(({ e, n }) => h('li', null, h('button', { 'aria-pressed': String(P.gear === gearKey(e)), onclick: () => set({ gear: P.gear === gearKey(e) ? '' : gearKey(e) }) }, h('b', null, gearName(e)), h('span', null, Object.entries(n).sort(([a, x], [b, y]) => (a === '验收') - (b === '验收') || y - x).map(([did, k]) => h('span', { class: did === '验收' ? 'dim' : '' }, `${did} `, h('b', null, k)))))))),
             h('p', { class: 'dim' }, '数的是多少版。同一版的各层一样的，合起来算一版；一版经了几手，每一手各算一次。点一行，只看它做的。')),
@@ -377,14 +413,16 @@ function makersPage() {
 
 // ---- one card ----
 const SLOTS = [
-    ['concept', '概念', (c) => c.concept], ['versions', '版本', (c) => c.versions?.length], ['model', '模型', (c) => c.model?.versions?.length], ['layers', '图层', (c) => c.layers], ['prompts', '提示词', (c) => c.prompts?.length],
-    ['motions', '动作', (c) => c.motions?.length], ['effects', '特效与粒子', (c) => c.effects?.length], ['pitches', '比稿', (c) => c.pitches?.length], ['records', '记录', (c) => c.records?.length]
+    ['concept', (c) => c.concept || (boot.ways && (c.made?.of || isDrawn(c)))], ['versions', (c) => c.versions?.length], ['model', (c) => c.model?.versions?.length], ['layers', (c) => c.layers], ['prompts', (c) => c.prompts?.length],
+    ['motions', (c) => c.motions?.length], ['effects', (c) => c.effects?.length], ['pitches', (c) => c.pitches?.length], ['records', (c) => c.records?.length]
 ];
 function cardPage(id, slot, a, b) {
     const data = cards[id];
     if (!data) return [empty('正在读…')];
     const c = data.card;
-    const has = SLOTS.filter(([, , test]) => test(c));
+    const all = !slot && partsAt('card', c, true); // a component that draws the whole card; an address inside the card still opens the usual page
+    if (all.length && !all.some((p) => p.broken)) return all.map((p) => p.box);
+    const has = SLOTS.filter(([, test]) => test(c));
     if (!has.some(([key]) => key === slot)) slot = has[0]?.[0];
     const variants = (c.variants?.items || []).filter((v) => c.layers?.sets?.[v.id]);
     const now = c.hands ? c : c.versions?.at(-1);
@@ -394,8 +432,9 @@ function cardPage(id, slot, a, b) {
             h('div', null, h('div', { class: 'row' }, h('h1', null, c.name), badge(boot.cards.find((x) => x.id === c.id)?.state), approveButton(c)), c.made && h('p', { class: 'how', 'data-anchor': `${c.name}/怎么做的` }, h('b', { class: 'made' }, c.made.kind), c.made.line, c.model && slot !== 'model' && h('a', { href: link('card', id, 'model') }, '看模型和网格 →')), h('p', { class: 'dim' }, c.brief), now?.hands && h('div', { class: 'whose-card', 'data-anchor': `${c.name}/谁做的` }, h('small', null, c.hands ? '这张卡' : `最新一版「${now.name}」`), handList(now.hands)), c.notes?.length > 0 && h('details', { class: 'about' }, h('summary', null, `你提过的相关意见 ${c.notes.length} 条`), h('ul', null, c.notes.map((n) => h('li', null, h('a', { href: noteLink(n) }, `${n} ${noteTitle(n)}`)))))),
             variants.length > 0 && slot !== 'model' && h('div', { class: 'variants' }, h('small', null, `拆开看${c.variants.label}`), tabs(variants.map((v) => [v.id, v.name]), slot === 'layers' ? a || c.open || variants[0].id : '', (v) => go('card', id, 'layers', v), c.variants.label))),
         knownBox(c),
-        h('nav', { class: 'slots', 'aria-label': '这张卡的格子' }, has.map(([key, name]) => h('a', { href: link('card', id, key), 'aria-current': key === slot ? 'page' : undefined }, name))),
-        h('div', { class: 'slot' }, render ? render(c, data, a, b) : empty('这张卡没有这一格'))
+        h('nav', { class: 'slots', 'aria-label': '这张卡的格子' }, has.map(([key]) => h('a', { href: link('card', id, key), 'aria-current': key === slot ? 'page' : undefined }, L().slots[key]))),
+        h('div', { class: 'slot' }, render ? render(c, data, a, b) : empty('这张卡没有这一格')),
+        partsAt('card', c).filter((p) => !p.whole || p.broken).map((p) => p.box)
     ];
 }
 const noteTitle = (n) => boot.rounds.flatMap((r) => r.items).find((i) => i.id === n)?.title || '';
@@ -403,14 +442,28 @@ const noteLink = (n) => {
     const r = boot.rounds.find((x) => x.items.some((i) => i.id === n));
     return r ? link('rounds', r.id, n) : link('rounds');
 };
+// what it is made of, one way after another. The project says it has this; what is written the old way is shown as it is.
+function wayTable(c) {
+    const rows = (c.made?.of || []).map((r) => ({ raw: r, ...rowOf(r) }));
+    const known = [...new Set(rows.filter((r) => r.way).map((r) => r.way))].sort((a, b) => (boot.ways.indexOf(a) + 1 || 99) - (boot.ways.indexOf(b) + 1 || 99));
+    const old = rows.filter((r) => !r.way);
+    return h('div', { class: 'box ways', 'data-anchor': `${c.name}/怎么做的/由哪些做法组合` }, h('h4', null, '由哪些做法组合'),
+        !rows.length && h('p', { class: 'dim' }, '还没写'),
+        known.map((way) => h('section', { class: 'way' }, h('h5', null, way), h('ul', null, rows.filter((r) => r.way === way).map((r) => h('li', { 'data-anchor': `${c.name}/怎么做的/${way}/${r.part}` }, h('b', null, r.part), h('p', null, inline(r.does)), r.files.length > 0 && h('p', { class: 'files' }, r.files.map((f) => h('code', null, f)))))))),
+        old.length > 0 && h('dl', { class: 'facts' }, old.map(({ raw: [n, v] }) => fact(n, v))));
+}
+// where a clip is from stands beside its name, and is not said again in the text
+const source = (x) => boot.ways && h('span', { class: `state${fromOf(x.what).from === '游戏录屏' ? ' live' : ''}` }, fromOf(x.what).from || '没标明');
+const whatOf = (x) => inline(boot.ways ? fromOf(x.what).rest : x.what || '');
 function concept(c, data) {
-    const k = c.concept;
+    const k = c.concept || {};
     const m = c.made;
     const rows = (title, list) => list?.length > 0 && h('div', { 'data-anchor': `${c.name}/怎么做的/${title}` }, h('h4', null, title), h('dl', { class: 'facts' }, list.map(([n, v]) => fact(n, v))));
     return [
-        m && h('div', { class: 'box' }, h('div', { class: 'two' }, rows('由什么组成', m.of), rows('想改，去哪改', m.change)),
+        boot.ways && (m?.of || isDrawn(c)) && wayTable(c),
+        m && !(boot.ways && !m.change && !m.steps) && h('div', { class: 'box' }, h('div', { class: 'two' }, !boot.ways && rows('由什么组成', m.of), rows('想改，去哪改', m.change)),
             m.steps?.length > 0 && h('details', { class: 'steps' }, h('summary', null, `一步步怎么做出来的（${m.steps.length} 步）`), h('ol', null, m.steps.map((s) => h('li', { 'data-anchor': `${c.name}/怎么做的/${s.name}` }, h('b', null, s.name), h('p', null, inline(s.text)), codeOf(s.code, data)))))),
-        h('div', { class: 'two' }, h('div', { class: 'prose', 'data-anchor': `${c.name}/概念` }, md(k.text), k.facts && h('dl', { class: 'facts' }, k.facts.map(([n, v]) => fact(n, v)))), h('div', null, (k.images || []).map((i) => h('figure', { class: 'stage', 'data-anchor': `${c.name}/概念/${i.name}` }, pic(i.img, i.name, true), h('figcaption', null, i.name))))),
+        c.concept && h('div', { class: 'two' }, linked(h('div', { class: 'prose', 'data-anchor': `${c.name}/概念` }, md(k.text), k.facts && h('dl', { class: 'facts' }, k.facts.map(([n, v]) => fact(n, v)))), boot.overview?.refs), h('div', null, (k.images || []).map((i) => h('figure', { class: 'stage', 'data-anchor': `${c.name}/概念/${i.name}` }, pic(i.img, i.name, true), h('figcaption', null, i.name))))),
         c.missing?.length > 0 && h('div', { class: 'box' }, h('h4', null, NONE), h('ul', null, c.missing.map((m) => h('li', null, inline(m)))))
     ];
 }
@@ -572,7 +625,7 @@ function motions(c, data, a) {
         const both = m.old && picks.withOld;
         return h('div', { class: 'two wide' },
             h('div', null, moves(m.img) ? player([both && { url: `/a/${m.old}`, name: '旧的', anchor: `${at}/旧的` }, { url: `/a/${m.img}`, name: '现在', anchor: `${at}/画面` }].filter(Boolean), { marks: m.marks, start: s, hold: s > 0 }) : view(m.img, m.name, `${at}/画面`), m.old && h('button', { 'aria-pressed': String(!!both), onclick: () => ((picks.withOld = !picks.withOld), draw(true)) }, '和旧的一起放')),
-            h('div', { class: 'box', 'data-anchor': at }, h('h3', null, m.name), h('p', null, inline(m.what || '')), h('dl', { class: 'facts' }, fact('怎么做的', m.how || NONE), made(m)), verdicts(at, m.old ? ['旧的'] : [], '段'), codeOf(m.code, data)));
+            h('div', { class: 'box', 'data-anchor': at }, h('div', { class: 'row' }, h('h3', null, m.name), source(m)), h('p', null, whatOf(m)), h('dl', { class: 'facts' }, fact('怎么做的', m.how || NONE), made(m)), verdicts(at, m.old ? ['旧的'] : [], '段'), codeOf(m.code, data)));
     });
 }
 function effects(c, data, a) {
@@ -581,7 +634,7 @@ function effects(c, data, a) {
         const old = e.versions?.at(-1);
         return h('div', { class: 'two wide' },
             h('div', null, old?.img && picks.withOld ? compare({ img: old.img, name: old.name, anchor: `${at}/${old.name}` }, { img: e.sheet || e.img, name: '现在', anchor: `${at}/画面` }) : moves(e.img) ? player([{ url: `/a/${e.img}`, name: e.name, anchor: `${at}/画面` }], { marks: e.marks, start: s || e.start, hold: s > 0 }) : view(e.img, e.name, `${at}/画面`), e.sheet && h('details', null, h('summary', null, '一格一格的拼图'), h('figure', { class: 'stage', 'data-anchor': `${at}/拼图` }, pic(e.sheet, `${e.name}的拼图`, true))), old?.img && h('button', { 'aria-pressed': String(!!picks.withOld), onclick: () => ((picks.withOld = !picks.withOld), draw(true)) }, `和旧的比：${old.name}`)),
-            h('div', { class: 'box', 'data-anchor': at }, h('h3', null, e.name), h('p', null, inline(e.what || '')), h('dl', { class: 'facts' }, fact('怎么做的', e.how || NONE), made(e)),
+            h('div', { class: 'box', 'data-anchor': at }, h('div', { class: 'row' }, h('h3', null, e.name), source(e)), h('p', null, whatOf(e)), h('dl', { class: 'facts' }, fact('怎么做的', e.how || NONE), made(e)),
                 e.params?.length > 0 && h('div', { class: 'scroll' }, h('table', null, h('tr', null, ['参数', '值', '管什么'].map((t) => h('th', null, t))), e.params.map((r) => h('tr', null, r.map((x) => h('td', null, String(x))))))),
                 codeOf(e.code, data), old && h('details', null, h('summary', null, `旧的：${old.name}`), detail(old)), verdicts(at, old ? [`「${old.name}」`] : [], '个')));
     });
@@ -600,9 +653,9 @@ const records = (c) => h('ul', { class: 'list' }, c.records.map((r) => h('li', {
 // ---- 迭代 ----
 function roundsPage(id, item) {
     const pick = (now) => tabs([...boot.rounds.map((x) => [x.id, x.name, x.items.length]), ['mine', '我新写的', boot.notes.length]], now, (x) => go('rounds', x), '哪一期');
-    if (id === 'mine') return [h('div', { class: 'row bar' }, h('h1', null, '迭代'), pick('mine')), h('p', null, '在工作台上写的批注，和「现在 › 我的批注」是同一批。'), notesList()];
+    if (id === 'mine') return [h('div', { class: 'row bar' }, h('h1', null, L().names.rounds), pick('mine')), h('p', null, `在工作台上写的批注，和「${L().names.now} › 我的批注」是同一批。`), notesList()];
     const r = boot.rounds.find((x) => x.id === id) || boot.rounds[0];
-    if (!r) return [h('h1', null, '迭代'), empty('没有会议记录')];
+    if (!r) return [h('h1', null, L().names.rounds), empty('没有会议记录')];
     const states = ['全部', ...r.states.filter((s) => r.items.some((i) => i.state === s)), ...(r.items.some((i) => i.state === NONE) ? [NONE] : [])];
     const now = states.includes(picks.state) ? picks.state : '全部';
     const list = r.items.filter((i) => now === '全部' || i.state === now);
@@ -610,7 +663,7 @@ function roundsPage(id, item) {
     const at = it && `迭代/${r.name}/${it.id}`;
     const near = it ? boot.cards.filter((c) => c.notes.includes(it.id)) : [];
     return [
-        h('div', { class: 'row bar' }, h('h1', null, '迭代'), pick(r.id)),
+        h('div', { class: 'row bar' }, h('h1', null, L().names.rounds), pick(r.id)),
         r.about && h('p', null, r.about),
         states.length > 2 && tabs(states.map((s) => [s, s, s === '全部' ? r.items.length : r.items.filter((i) => i.state === s).length]), now, (s) => ((picks.state = s), draw(true)), '看哪种状态'),
         h('div', { class: `split${it ? ' picked' : ''}` },
@@ -627,7 +680,7 @@ function roundsPage(id, item) {
 let alive = {};
 const demoUrl = (d, same) => (d.url || `http://${d.from || d.id}.localhost:${boot.port}/`) + ((same && d.same) || d.query || '');
 function playPage(a, b) {
-    const list = boot.demos;
+    const list = boot.demos.filter((d) => d.kind !== 'report'); // those are on their own page
     const picked = [a, b].map((id) => list.find((d) => d.id === id)).filter(Boolean);
     if (picked.length) {
         const frames = picked.map((d) => h('iframe', { src: demoUrl(d), title: d.name, allow: 'autoplay' }));
@@ -645,8 +698,9 @@ function playPage(a, b) {
     const live = list.filter((d) => d.url);
     const kept = list.filter((d) => !d.url).sort((x, y) => (y.when || '').localeCompare(x.when || ''));
     const groups = [...new Set(list.map((d) => d.group || '版本'))];
+    if (!list.length) return [h('h1', null, L().names.play), empty('还没有能玩的版本。')];
     return [
-        h('div', null, h('h1', null, '试玩'), h('p', { class: 'dim' }, '点封面就玩。想对比，就在两张封面上点「并排」。')),
+        h('div', null, h('h1', null, L().names.play), h('p', { class: 'dim' }, '点封面就玩。想对比，就在两张封面上点「并排」。')),
         live.length > 0 && h('div', { class: 'heroes' }, live.map((d, i) => hero(d, i ? 2 : 3))),
         h('div', { class: 'shelves' }, groups.map((g) => [g, kept.filter((d) => (d.group || '版本') === g)]).filter(([, l]) => l.length).map(([g, l]) => h('section', { style: `--n:${l.length}` }, h('h2', null, g), h('ul', { class: `wall${l.length === 1 ? ' one' : ''}` }, l.map((d) => h('li', { 'data-anchor': `试玩/${d.name}` }, poster(d), h('div', null, h('b', null, d.name), h('small', { title: d.commit && `提交 ${d.commit}` }, [d.when, d.aka, d.shot].filter(Boolean).join(' · ')), h('p', null, d.about)))))))),
         h('p', { class: 'dim' }, '点了才会载入。每个版本的存档各存各的，互不影响。'),
@@ -689,53 +743,259 @@ function docPage(id, name) {
         documents[id] = null;
         fetch(`/a/${id}`).then((r) => (r.ok ? r.text() : `${NONE}：文件不见了`)).then((t) => ((documents[id] = t), draw(true)));
     }
-    return [h('button', { onclick: () => history.back() }, '‹ 返回'), h('article', { class: 'box prose doc', 'data-anchor': `文档/${name || id}` }, documents[id] === null ? '正在读…' : /\.md$/.test(id) ? md(documents[id]) : h('pre', null, documents[id]))];
+    return [h('button', { onclick: () => history.back() }, '‹ 返回'), h('article', { class: 'box prose doc', 'data-anchor': `文档/${name || id}` }, documents[id] === null ? '正在读…' : /\.md$/.test(id) ? linked(h('div', null, md(documents[id])), boot.overview?.refs) : h('pre', null, documents[id]))];
+}
+
+// Put down only when the workbench has said so. When nobody answers, or something in front of it answers for it, the page says at once that it is not open.
+const decide = async (t, choice) => {
+    try {
+        return await api('/api/decide', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ thing: t.id, choice, mark: t.ask.mark }) });
+    } catch (err) {
+        if (!unheard(err)) throw err;
+        setTimeout(() => offline(true));
+        throw new Error('没存上：工作台没开着。开了以后再点一次。');
+    }
+};
+// ---- 总览: drawn once, then changed thing by thing ----
+let over;
+let pendingShow = null; // a thing to go to on it (#/overview/<id>); the address is the page's own again at once
+function overviewPage(id) {
+    if (id) (pendingShow = id), (route.args = []), history.replaceState(history.state, '', link('overview'));
+    const box = h('div', { class: 'overview' });
+    over = mount(box, {
+        folds: came?.folds,
+        known: (id) => !!theReports.find(id),
+        link: (t) => t.open && `#/${t.open}`,
+        decide, off: () => !!health.off, mine: myNotes()
+    });
+    over.notes(boot.notes);
+    over.update(boot.overview);
+    return [bars(), box, partsAt('overview').map((p) => p.box)];
+}
+
+// ---- the project's own components: named in its settings, each in a box of its own ----
+// what the overview knows of a card: the thing itself, what the reader has to settle about it, the steps of its track
+const aboutCard = (id) => {
+    const v = boot.overview;
+    if (!v) return null;
+    const thing = v.things.find((t) => t.id === id);
+    return { thing, asks: v.things.filter((t) => t.ask && (t.id === id || t.about?.includes(id))).map((t) => ({ ...t, title: nameOf(t, v.refs) })), named: v.things.flatMap((t) => (t.id === id || t.about?.includes(id) ? [] : (t.mentions || []).filter((m) => m.id === id).map((m) => ({ id: t.id, title: nameOf(t, v.refs), said: m.said })))), steps: v.tracks?.[thing?.track]?.steps, to: v.to, doubt: v.doubt, closed: v.closed, known: boot.cards.find((c) => c.id === id)?.known || [] };
+};
+// notes and choices nobody has started on yet
+const keptNow = () => (boot.overview?.things || []).filter((t) => t.answer && !t.answer.taken && !t.answer.result).length + boot.notes.filter((n) => n.state !== 'done' && !n.who && !n.report).length;
+// one thing to settle, the same record and the same code as on the overview; drawn again in its own place
+function settle(id, { skip, both } = {}) {
+    const box = h('div', { class: 'settle-here' });
+    const show = () => {
+        const t = boot.overview?.things.find((x) => x.id === id);
+        if (!t?.ask) return box.replaceChildren(h('p', { class: 'dim' }, '这件事已经不用定了。'));
+        box.replaceChildren(askView(t, { decide, off: !!health.off, closed: boot.overview.closed, now: Date.now(), to: boot.overview.to, refs: boot.overview.refs, skip, both, write: () => window.__annotate?.note(box.closest('[data-anchor]') || box), again: () => {
+            show();
+            drawn = content();
+            for (const p of drawnParts.values()) if (p.box.contains(box)) p.sign = p.signNow();
+            (box.querySelector('[data-key=undo]') || box.querySelector('.choices button'))?.focus({ preventScroll: true });
+            document.querySelectorAll('.say-when').forEach((line) => line.replaceWith(saying()));
+            window.__annotate?.repaint();
+        } }));
+    };
+    show();
+    return box;
+}
+const saying = () => sayLine({ to: boot.overview?.to, n: keptNow(), mine: myNotes() && { href: myNotes(), n: boot.notes.length } });
+const myNotes = () => (entries().includes('now') ? undefined : '#/notes');
+// a picture as a card keeps it: { name, img, crop }. crop [left, top, width, height] in percent of the whole: the small one
+// shows that piece only, never larger than it is, a tap opens all of it. Left out, or impossible, the whole picture is shown.
+function picture({ name = '', img, crop }) {
+    const s = size(img);
+    if (!img || s.missing) return h('figure', null, pic(img, name), h('figcaption', null, name));
+    const [x, y, w, t] = Array.isArray(crop) ? crop : [];
+    const cut = s.w && s.h && crop?.length === 4 && crop.every((n) => Number.isFinite(n) && n >= 0) && w > 0 && t > 0 && x + w <= 100 && y + t <= 100;
+    const small = cut ? h('span', { class: 'crop', style: `aspect-ratio:${(s.w * w) / (s.h * t)};max-width:${Math.round((s.w * w) / 100)}px` }, h('img', { src: `/a/${img}`, alt: name, loading: 'lazy', style: `width:${1e4 / w}%;left:${(-x / w) * 100}%;top:${(-y / t) * 100}%` })) : pic(img, name);
+    const big = () => {
+        const d = h('dialog', { class: 'big', 'aria-label': name, onclick: () => d.close(), onclose: () => d.remove() }, h('button', { 'aria-label': '关闭大图' }, h('img', { src: `/a/${img}`, alt: name })));
+        document.body.append(d);
+        d.showModal();
+    };
+    return h('figure', null, h('button', { onclick: big, 'aria-label': `放大：${name}` }, small), h('figcaption', null, name, cut && '，只露出有变化的一块，点开看整张'));
+}
+const reportLink = (id) => (theReports.find(id) ? `/report/${id}` : boot.demos.some((d) => d.id === id) ? link('play', id) : '');
+const drawnParts = new Map();
+// all: only those that draw the whole card.   Returns [{ box, broken }]
+function partsAt(at, c, all = false) {
+    return (boot.parts || []).filter((p) => p.at === at && (!all || p.whole) && (!p.when || c?.[p.when])).map((p) => {
+        const data = at === 'card' ? c : p.data;
+        const key = `${p.id}/${c?.id || ''}`;
+        const known = at === 'card' ? aboutCard(c.id) : null;
+        const signNow = () => JSON.stringify([at === 'card' ? cards[c.id]?.card : data, at === 'card' && [aboutCard(c.id), !!health.off, boot.cards.map((x) => x.id)]]);
+        const sign = signNow();
+        const had = drawnParts.get(key);
+        if (had?.sign === sign) return had; // what did not change is not drawn again
+        had?.stop?.abort();
+        const box = h('section', { class: 'part-box' });
+        const now = { sign, signNow, box, whole: p.whole };
+        drawnParts.set(key, now);
+        const about = known && { ...known, sibling: boot.cards.filter((x) => x.repo === (c.repo || boot.cards[0]?.repo)).map(({ id, name }) => ({ id, name })) };
+        now.ready = put(box, { file: `/parts/${p.file}`, title: p.id, data }, {
+            card: c, about, image: (id, alt) => h('img', { src: `/p/${id}`, alt, loading: 'lazy' }), link: (to) => `#/${to}`, decide,
+            settle, picture, report: reportLink, say: saying, steps: () => known?.thing && known.steps && stepLine(known.thing, known.steps), whole: (text) => whole(text, boot.overview?.refs), linked: (el) => linked(el, boot.overview?.refs),
+            // the usual page stands in for it
+            broken: () => { if (p.whole && !now.broken) (now.broken = true), route.page === 'card' && route.args[0] === c.id && !route.args[1] && draw(true); }
+        }).then((stop) => ((now.stop = stop), marks(), window.__annotate?.repaint()));
+        return now;
+    });
+}
+// a place as the reader sees it: without the number of the card and of the component it is in
+const nameOfPlace = (loc) => plainly((boot.parts || []).reduce((s, p) => (s.startsWith(`${s.split('/')[0]}/${p.id}/`) ? s.split('/').slice(2).join('/') : s), String(loc || '')));
+
+// notes a report's page kept in this browser at its old address, from before: brought by a page from there, in a frame or
+// the one that opened this one. The reader says yes before anything is written, and is asked once.
+let asking;
+function bring(d) {
+    if (!d || asking === d.id) return;
+    asking = d.id;
+    const home = `http://${d.id}.localhost:${boot.port}`;
+    const seenKey = `workbench-brought:${d.id}`;
+    const seen = () => { try { return JSON.parse(localStorage.getItem(seenKey)) || []; } catch { return []; } };
+    const old = window.opener ? null : h('iframe', { src: home, hidden: true, title: '以前的批注' });
+    const got = (e) => {
+        if (e.origin !== home || e.source !== (old ? old.contentWindow : window.opener) || e.data?.what !== 'notes-brought' || !Array.isArray(e.data.list)) return;
+        removeEventListener('message', got);
+        old?.remove();
+        const left = theReports.bring(d.id, e.data.drafts);
+        if (left) main.before(h('div', { class: 'box brought', role: 'status' }, h('p', null, `你以前在这份报告里没写完的字，有 ${left} 段没能带过来：这个浏览器存不下了。原来的还在，把写到一半的存掉几段，再打开这份报告就会接着带。`)));
+        const done = new Set([...seen(), ...boot.notes.map((n) => n.id)]);
+        const list = e.data.list.filter((n) => n && noteId(n.id) && !done.has(n.id)).slice(0, 200);
+        if (!list.length) return;
+        const end = () => (localStorage.setItem(seenKey, JSON.stringify([...seen(), ...list.map((n) => n.id)])), box.remove());
+        const box = h('div', { class: 'box brought', role: 'alert' }, h('p', null, `你以前在这份报告上写过 ${list.length} 条批注，只存在这个浏览器里。收进工作台吗？`), h('ul', { class: 'dim' }, list.slice(0, 3).map((n) => h('li', null, String(n.note || '').slice(0, 60)))), h('div', { class: 'row' }, h('button', { class: 'main', onclick: async () => {
+            // written before there was a limit: in as many notes as it takes, nothing cut off
+            const size = NOTE - 20; // room for the words that say it goes on
+            const parts = list.flatMap((n) => (tooLong(n.note) ? Array.from({ length: Math.ceil(n.note.length / size) }, (_, i) => ({ ...n, id: i ? `${n.id.slice(0, 36)}-${i + 1}` : n.id, note: (i ? '（接上一条）' : '') + n.note.slice(i * size, (i + 1) * size) })) : n));
+            for (const n of parts) await api(`/api/notes/${n.id}?report=${d.id}`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...n, report: d.id, on: 1, addr: `报告/${d.id}/${n.loc || '整份'}`, view: link('play', d.id) }) }).catch((err) => { if (!err.gone) throw err; }); // taken away since: it stays away
+            end();
+            await afterWrite();
+        } }, '收进来'), h('button', { onclick: end }, '不用')));
+        main.before(box);
+    };
+    addEventListener('message', got);
+    old ? document.body.append(old) : window.opener.postMessage('workbench-wants-notes', home);
 }
 
 // ---- which view ----
-const PAGES = { now: ['现在', nowPage], assets: ['资产', assetsPage], rounds: ['迭代', roundsPage], play: ['试玩', playPage], makers: ['谁做的', makersPage] };
+// the way back: what is kept of a page that is left for a report, and how it is put as it was
+let came = null; // what was left here, while this page is drawn again
+const pageKey = (r = route) => (ALONE && r.page === 'report' ? `/report/${ALONE}` : link(r.page, ...r.args));
+const folded = () => [...main.querySelectorAll('details')];
+function step(href) {
+    const name = pageName(route.page) || cards[route.args[0]]?.card.name || '刚才那一页';
+    const plain = Object.fromEntries(Object.entries(picks).filter(([, v]) => /^(string|number|boolean)$/.test(typeof v)));
+    leave({ key: pageKey(), url: `/${pageKey()}`, name, y: scrollY, from: href, picks: plain, folds: route.page === 'overview' ? over.folds() : undefined, open: route.page === 'overview' ? undefined : folded().flatMap((d, i) => (d.open ? [i] : [])) });
+}
+function backTo({ y, open, from }) {
+    if (route.page === 'report' && route.args[0]) return; // its own page puts itself back
+    if (open) folded().forEach((d, i) => (d.open = open.includes(i)));
+    scrollTo({ top: y, behavior: 'instant' });
+    [...main.querySelectorAll('a')].find((a) => a.getAttribute('href') === from)?.focus({ preventScroll: true });
+}
+addEventListener('click', (e) => {
+    const a = !e.defaultPrevented && e.button === 0 && !(e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) && e.target.closest?.('a[href]');
+    if (!a || !route) return;
+    if (top.contains(a)) return forget(); // somewhere else altogether
+    if (main.contains(a) && a.getAttribute('href').startsWith('/report/') && !(route.page === 'report' && route.args[0])) step(a.getAttribute('href'));
+});
+const PAGES = { overview: overviewPage, now: nowPage, assets: assetsPage, rounds: roundsPage, report: (id) => (id ? theReports.one(id, came) : theReports.list()), play: playPage, makers: makersPage, notes: () => [h('h1', null, L().names.notes), notesList()] };
+// the entries at the top, as the project has them; no overview without its settings
+const entries = () => L().pages.filter((p) => p !== 'overview' || boot.overview);
+const pageName = (p) => L().names[p];
+// a report has a page of its own, /report/<id>: there the only thing a frame may show is that report
+const ALONE = /^\/report\/([a-z0-9-]+)$/.exec(location.pathname)?.[1];
 const read = () => {
-    const [page = 'now', ...args] = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean).map((s) => { try { return decodeURIComponent(s); } catch { return s; } });
+    if (ALONE && !location.hash) return { page: 'report', args: [ALONE] };
+    const [page = entries()[0], ...args] = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean).map((s) => { try { return decodeURIComponent(s); } catch { return s; } });
     return { page, args };
+};
+// whether this browser still takes what is written: with the workbench stopped there is no other place for it
+const roomHere = () => {
+    try {
+        localStorage.setItem('workbench-room', '字'.repeat(4000));
+        return true;
+    } catch {
+        return false;
+    } finally {
+        try { localStorage.removeItem('workbench-room'); } catch { /* nothing was put there */ }
+    }
 };
 const header = () => {
     const at = boot.now.at;
     const here = { card: 'assets', doc: '' }[route.page] ?? route.page;
-    top.replaceChildren(h('a', { class: 'brand', href: '#/now' }, boot.title), h('nav', { 'aria-label': '几个入口' }, Object.entries(PAGES).map(([k, [name]]) => h('a', { href: link(k), 'aria-current': k === here ? 'page' : undefined }, name))),
-        h('button', { class: 'fresh', title: '现在重新读一遍项目', onclick: async (e) => { e.target.textContent = '正在读…'; await api('/api/refresh', { method: 'POST' }).catch(() => {}); await reload(); header(); } }, at ? `更新于${ago(at)}` : '还没读过项目'));
+    top.replaceChildren(h('a', { class: 'brand', href: link(entries()[0]) }, boot.title), h('nav', { 'aria-label': '几个入口' }, entries().map((k) => h('a', { href: link(k), 'aria-current': k === here ? 'page' : undefined }, pageName(k)))),
+        h('span', { class: 'health', role: 'status' }, health.off ? h('b', { class: 'state bad' }, roomHere() ? '服务没开着。写的字先留在这个浏览器里' : '服务没开着，这个浏览器也存不下字。写着的先别关') : health.unread ? h('b', { class: 'state bad' }, '批注的文件坏了，读不出来，也存不了。跟 agent 说一声，让它从备份找回来') : health.other ? h('button', { class: 'main', onclick: () => location.reload() }, '工作台换了版本，点一下换上') : health.newer && h('small', { title: '重启工作台以后生效' }, '有新版，重启后生效')),
+        h('button', { class: 'fresh', title: '现在重新读一遍项目', disabled: health.refreshing || health.off, onclick: async () => { Object.assign(health, { refreshing: true }); header(); await api('/api/refresh', { method: 'POST' }).catch(() => {}); health.refreshing = false; await reload().catch(() => {}); header(); } }, health.refreshing ? '正在重新读…' : at ? `更新于${ago(at).replace(/^(?=\d)/, ' ')}` : '还没读过项目'));
 };
+// how high the top is, for what has to fill the rest of the window; in a narrower window it takes two lines
+new ResizeObserver(() => document.body.style.setProperty('--top', `${top.offsetHeight}px`)).observe(top);
 // what the current view is made of: when that has not changed, a refresh leaves the page alone
-const content = () => JSON.stringify([route, route.page === 'card' ? cards[route.args[0]] : { ...boot, rev: 0, now: route.page === 'now' ? { ...boot.now, at: 0 } : 0 }]);
+const content = () => JSON.stringify([route, route.page === 'card' ? [cards[route.args[0]], boot.parts?.length && [aboutCard(route.args[0]), !!health.off]] : { ...boot, rev: 0, now: route.page === 'now' ? { ...boot.now, at: 0 } : 0 }]);
 let pendingJump = null;
 let pendingNote = null;
+let pendingSay = false; // sent here from a report nothing can be written on: the box for a note about nothing in particular is opened
+const partsReady = (f, at = route) => Promise.all([...drawnParts.values()].filter((p) => main.contains(p.box)).map((p) => p.ready)).then(() => at === route && f());
 function draw(keepScroll) {
     stopAll();
     const y = scrollY;
-    const build = PAGES[route.page]?.[1] || { card: cardPage, doc: docPage }[route.page];
+    const build = (route.page !== 'overview' || boot.overview) && PAGES[route.page] || { card: cardPage, doc: docPage }[route.page];
     assets = { ...boot.assets, ...(route.page === 'card' && cards[route.args[0]]?.assets) };
     main.className = route.page;
-    document.body.classList.toggle('playing', route.page === 'play' && !!route.args[0]);
+    document.body.classList.toggle('playing', /^(play|report)$/.test(route.page) && !!route.args[0]);
     main.replaceChildren(...[build ? build(...route.args) : empty('没有这一页')].flat(Infinity).filter((x) => x));
     release();
     drawn = content();
     scrollTo(0, keepScroll ? y : 0);
     header();
     marks();
+    const back = came;
+    if (back) backTo(back);
+    came = null;
+    // the project's components come a moment later: where the page was left, and a note on them, are found again then
+    const y0 = scrollY;
+    if (back && boot.parts?.length) partsReady(() => scrollY === y0 && backTo(back));
+    showBack();
     window.__annotate?.repaint();
+    if (pendingShow) {
+        const id = pendingShow;
+        pendingShow = null;
+        partsReady(() => setTimeout(() => over?.show(id), 60));
+    }
+    follow();
+}
+// What one was sent here for: to a note, or to write one. The layer notes are written with may come after the page.
+function follow() {
     if (pendingJump && window.__annotate) {
         const id = pendingJump;
         pendingJump = null;
-        setTimeout(() => window.__annotate.jump(id), 60);
+        partsReady(() => setTimeout(() => window.__annotate.jump(id), 60));
     }
     if (pendingNote && window.__annotate) {
-        const at = pendingNote;
+        const place = pendingNote;
         pendingNote = null;
-        setTimeout(() => window.__annotate.note(spot(at)), 60);
+        partsReady(() => setTimeout(() => window.__annotate.note(spot(place)), 60));
+    }
+    if (pendingSay && window.__annotate) {
+        pendingSay = false;
+        partsReady(() => setTimeout(() => window.__annotate.note(), 60));
     }
 }
 async function open() {
     const old = route;
-    route = read();
+    const next = read();
+    const report = /^(play|report)$/.test(next.page) && next.args.length === 1 && theReports.find(next.args[0]);
+    if (ALONE ? location.hash : report) {
+        if (pendingJump) sessionStorage.setItem('workbench-jump', pendingJump);
+        return location.replace(report ? `/report/${report.id}` : `/${location.hash}`);
+    }
+    route = next;
+    came = arrive(pageKey());
+    if (came?.picks) Object.assign(picks, came.picks);
     const id = route.args[0];
     if (route.page === 'card' && !cards[id]) {
         try {
@@ -757,46 +1017,66 @@ async function reload() {
     for (const id of Object.keys(cards)) if (id !== route.args[0]) delete cards[id];
     if (route.page === 'card') cards[route.args[0]] = await api(`/api/card/${encodeURIComponent(route.args[0])}`).catch(() => cards[route.args[0]]);
     listeners.forEach((f) => f());
-    if (content() !== drawn && !isPlaying() && !(route.page === 'play' && route.args[0])) draw(true);
-    else (header(), marks());
+    if (route.page === 'overview' && over) return over.notes(boot.notes), over.update(boot.overview), header(), marks();
+    if (route.page === 'report' && route.args[0]) return theReports.look(), header();
+    if (!catchUp()) header(), marks();
 }
-setInterval(async () => {
+// the page as it is now, unless something plays, or somebody writes on it; then at the next look
+const catchUp = () => content() !== drawn && !isPlaying() && !(route.page === 'play' && route.args[0]) && !(route.page === 'card' && document.querySelector('.ann-composer')) && (draw(true), true);
+// how the workbench itself is: being read again, stopped, or another version than the one this page came from
+const look = async () => {
     if (document.hidden) return;
     try {
-        const { rev } = await api('/api/rev');
-        if (rev !== boot.rev) await reload();
-        else header();
+        const now = await api('/api/rev');
+        const back = health.off;
+        offline(false);
+        if (back) window.__annotate?.flush(), theReports.flush(); // what was written meanwhile goes in now
+        Object.assign(health, { refreshing: now.refreshing, newer: now.newer, other: now.shell !== health.shell });
+        shut(now.unread);
+        if (now.rev !== boot.rev && !health.other && !now.unread) await reload(); // another version may answer in other words: not into this page
+        else header(), route.page === 'overview' ? over?.tick() : route.page === 'card' && catchUp();
     } catch {
-        top.querySelector('.fresh').textContent = '服务没开着';
+        offline(true);
     }
-}, 15e3);
+    soon();
+};
+// while it is being read again, once a second: what comes in is wanted at once
+let hurry;
+const soon = () => { clearTimeout(hurry); if (health.refreshing) hurry = setTimeout(look, 1e3); };
+setInterval(look, 15e3);
+document.addEventListener('visibilitychange', look);
 
 // ---- notes: the annotation layer's own store, kept in the project instead of an artifact ----
 const listeners = new Set();
-const place = (path) => {
+const placeOf = (path) => {
     let el = null;
     try {
         el = document.querySelector(path);
     } catch {}
-    return el?.closest('[data-anchor]')?.dataset.anchor || (path ? PAGES[route.page]?.[0] || cards[route.args[0]]?.card.name || '页面' : '');
+    return el?.closest('[data-anchor]')?.dataset.anchor || (path ? pageName(route.page) || cards[route.args[0]]?.card.name || '页面' : '');
 };
 const afterWrite = async () => {
     boot.notes = await api('/api/notes');
     boot.rev = 0; // the next look takes everything in again
     listeners.forEach((f) => f());
     marks();
-    if (route.page === 'now' && route.args[0] === 'notes') draw(true);
+    if (route.page === 'overview') over?.notes(boot.notes);
+    if (route.page === 'notes' || (route.page === 'now' && route.args[0] === 'notes')) draw(true);
 };
+const theReports = reports({ boot: () => boot, api, link, stamp, listeners, afterWrite });
 const notes = {
     onSnapshot(cb) {
-        const tell = () => cb({ docs: boot.notes.filter((n) => n.state !== 'done').map((n) => ({ id: n.id, data: () => n })), metadata: { fromCache: false } });
+        const tell = () => cb({ docs: boot.notes.filter((n) => n.state !== 'done' && !n.report).map((n) => ({ id: n.id, data: () => n })), metadata: { fromCache: false } });
         listeners.add(tell);
         tell();
         return () => listeners.delete(tell);
     },
     doc: (id) => {
-        const put = (value) => api(`/api/notes/${id}`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(value) }).then(afterWrite);
-        return { set: (n) => put({ ...n, addr: n.path ? (n.loc || place(n.path)) : '', view: pinned(true) }), update: put, delete: () => api(`/api/notes/${id}`, { method: 'DELETE' }).then(afterWrite) };
+        // it is written once the workbench says so: the page catching up after that is another matter
+        const caught = (got) => afterWrite().then(() => got, () => got);
+        const ask = (method, value) => api(`/api/notes/${id}`, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(value) }).then(caught);
+        const at = (n) => (n.path ? n.loc || (!n.view || same(n.view) ? placeOf(n.path) : '页面') : '');
+        return { set: (n, more) => ask('PUT', { ...n, ...more, addr: at(n), view: n.view || pinned(true) }), update: (n) => ask('PUT', n), delete: (more) => ask('DELETE', more || {}) };
     }
 };
 window.claude = {
@@ -823,6 +1103,8 @@ const same = (view) => {
 };
 // what a note on `el` says about its place: the full address, the moment when a clip stands still, and that frame
 const about = (el, words) => {
+    const whole = route.page === 'overview' && over?.about(el);
+    if (whole) return { ...whole, ...(words ? {} : { quote: '' }) };
     const box = el.closest('[data-anchor]');
     if (!box) return {};
     const at = box.closest('.slot') && moment();
@@ -832,19 +1114,27 @@ const about = (el, words) => {
     if (at) out.shot = new Promise((ok) => at.canvas.toBlob(ok, 'image/webp', 0.9));
     return out;
 };
+// how far down the window the bars reach that stay on top: the page's own, and on the overview the line under it once it is up there
+const covered = (el) => {
+    const say = document.querySelector('.say-when');
+    if (top.contains(el) || say?.contains(el)) return 0;
+    const [bar, line] = [top, say].map((x) => x?.getBoundingClientRect());
+    return line?.height && line.top <= bar.bottom + 1 ? line.bottom : bar.bottom;
+};
 // a tap on the stacked picture: which of the layers under the finger is meant?
 // in the note box: what is already known about this place, and whether it is for this round or the next. A thing still
 // being worked on is changed now; one that is final waits, unless the reader says otherwise.
 const extra = (t) => {
+    if (t.thing) return { el: h('span'), read: () => ({ thing: t.thing, was: t.was }) };
     const card = route.page === 'card' && boot.cards.find((c) => c.id === route.args[0]);
     const at = `${subject(t.loc || '')}/`;
     const list = card ? card.known.filter((k) => !k.part || at.includes(`/${k.part}/`) || at.split('/').length < 4) : [];
     const mine = card ? boot.notes.filter((n) => n.state !== 'done' && n.tag !== '留着' && n.addr && at === `${subject(n.addr)}/`) : [];
-    const final = card && /^(定稿|终稿|你认可)/.test(card.state);
+    const final = card && new RegExp(L().final).test(L().states.find((s) => s.name === card.state)?.id || card.state);
     const choice = (value, name) => h('label', null, h('input', { type: 'radio', name: 'plan', value, checked: (value === 'next') === !!final }), name);
     const el = h('div', { class: 'extra' },
         card && h('div', { class: 'told' }, h('b', null, list.length + mine.length ? `已经知道 ${list.length + mine.length} 个问题，不用再提` : '这里还没有已知的问题'), (list.length > 0 || mine.length > 0) && h('ul', null, list.map(issue), mine.map((n) => h('li', null, h('span', { class: 'state' }, n.who ? `${n.who} 在改` : '你提过'), h('span', null, n.note.slice(0, 60)))))),
-        h('div', { class: 'plan', role: 'radiogroup', 'aria-label': '什么时候改' }, choice('now', '这一期就改'), choice('next', '记到下一期')));
+        h('div', { class: 'plan', role: 'radiogroup', 'aria-label': '什么时候改' }, choice('now', W().now), choice('next', W().next)));
     return { el, read: () => ({ plan: el.querySelector('input:checked')?.value }) };
 };
 const pickLayer = (e) => {
@@ -896,16 +1186,37 @@ const pickLayer = (e) => {
     return true;
 };
 
-boot = await api('/api/boot').catch((err) => (main.replaceChildren(empty(`打不开：${err.message}`)), Promise.reject(err)));
+window.__annotateMax = NOTE;
+window.__annotateHome = '工作台'; // where a note is kept, in the words of the note layer
+boot = await api('/api/boot').catch(async (err) => {
+    const unread = async () => (await api('/api/rev').catch(() => ({ unread: true }))).unread;
+    if (!(await unread())) return main.replaceChildren(empty(`打不开：${err.message}`)), Promise.reject(err);
+    // not opened, or it would look as if there were no notes; opens by itself when they can be read again
+    main.replaceChildren(h('div', { class: 'box', role: 'alert' }, h('h1', null, '批注的文件坏了，读不出来'), h('p', null, '工作台先不打开，免得看着像没有批注。跟 agent 说一声，让它从备份找回来。'), h('p', { class: 'dim' }, '你没写完的草稿还在这个浏览器里。找回来以后，这一页会自己打开。')));
+    while (await unread()) await new Promise((ok) => setTimeout(ok, 4e3));
+    return location.reload(), new Promise(() => {});
+});
 document.title = boot.title;
 addEventListener('hashchange', open);
+Object.assign(health, { refreshing: boot.refreshing, newer: boot.newer, shell: boot.shell });
+addEventListener('pageshow', (e) => e.persisted && ((came = arrive(pageKey())), (came = null), showBack())); // kept whole by the browser: nothing to put back
+pendingJump = sessionStorage.getItem('workbench-jump');
+sessionStorage.removeItem('workbench-jump');
+pendingSay = !!sessionStorage.getItem('workbench-say') && !/^\/report\//.test(location.pathname);
+if (pendingSay) sessionStorage.removeItem('workbench-say');
 await open();
-const script = h('script', { src: '/annotate.js', 'data-annotate': '', 'data-source': 'workbench', 'data-once': '1', 'data-list': '我的批注', 'data-saved': '记下了，等人来处理', 'data-title': boot.title });
+soon();
+if (!route) await new Promise(() => {}); // on the way to another page
+if (ALONE) bring(boot.demos.find((d) => d.id === ALONE && d.kind === 'report'));
+const script = h('script', { src: '/annotate.js', 'data-annotate': '', 'data-source': 'workbench', 'data-once': '1', 'data-list': '我的批注', 'data-saved': '存下来了，还没有人看', 'data-title': boot.title });
 script.onload = () => {
-    Object.assign(window.__annotate, { about, pick: pickLayer, extra });
+    Object.assign(window.__annotate, { label: nameOfPlace, about, pick: pickLayer, extra, under: covered });
     // the numbers of notes pass under the bar at the top, not over it
     const under = () => document.querySelectorAll('.ann-pin').forEach((p) => (p.style.visibility = p.getBoundingClientRect().top < top.offsetHeight ? 'hidden' : ''));
     addEventListener('scroll', under, { passive: true });
+    window.__annotate.view = () => pinned(true);
+    // the number a thing has now: two of them were found to be one, or it was given another
+    window.__annotate.today = (id) => { const to = boot.overview?.moved || {}; for (let i = 0; to[id] && i < 9; i++) id = to[id]; return id; };
     window.__annotate.here = (n) => !n.view || same(n.view);
     window.__annotate.find = (n) => {
         if (!n.view || same(n.view)) {
@@ -918,5 +1229,6 @@ script.onload = () => {
         return true;
     };
     window.__annotate.repaint();
+    follow();
 };
 document.body.append(script);

@@ -3,58 +3,235 @@
 // pictures, clips and documents it points at, by content, so they outlive the files they were taken from.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { subject } from './text.js';
+import { badReports, joinReports, markLost } from './editions.mjs';
+import { loose } from './merge.mjs';
 
 export const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const NONE = '没有记录';
-const PICTURE = /\.(png|jpe?g|webp|gif)$/i;
+export const PICTURE = /\.(png|jpe?g|webp|gif)$/i;
 const TEXT = /\.(md|txt|json|jsonl|csv|py|mjs)$/i;
 // a document holding one of these is refused: the library is shown on a page
 const SECRET = /[\w.+-]+@[\w-]+\.[a-z]{2,}|\b(sk-[\w-]{16,}|r8_\w{16,}|gh[pousr]_\w{20,}|AKIA\w{12,}|AIza[\w-]{30,})/i;
 
+const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+// Windows says no for a moment when somebody else has the file open: ask again for up to a second
+const patient = (work) => {
+    for (let i = 0; ; i++)
+        try {
+            return work();
+        } catch (err) {
+            if (process.platform !== 'win32' || !/^(EPERM|EACCES|EBUSY)$/.test(err.code) || i > 40) throw err;
+            sleep(25);
+        }
+};
 export const readJson = (file, fallback) => {
     try {
-        return JSON.parse(fs.readFileSync(file, 'utf8'));
+        return JSON.parse(patient(() => fs.readFileSync(file, 'utf8')));
     } catch (err) {
         if (fallback === undefined || (err instanceof SyntaxError && fs.existsSync(file))) throw new Error(`${file}：${err.message}`);
         return fallback;
     }
 };
 // written beside the old file and swapped in, so a reader never sees half of it; unchanged content is not rewritten
-export const writeJson = (file, value) => {
-    const text = JSON.stringify(value, null, 1) + '\n';
-    if (fs.existsSync(file) && fs.readFileSync(file, 'utf8') === text) return false;
+const asText = (value) => JSON.stringify(value, null, 1) + '\n';
+// on the disk before it takes the old one's name: a power cut leaves the old file or the new one, never an empty one
+export const settled = (file) => {
+    const fd = fs.openSync(file, 'r+');
+    try {
+        fs.fsyncSync(fd);
+    } finally {
+        fs.closeSync(fd);
+    }
+};
+export const writeText = (file, text) => {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     const temp = `${file}.${process.pid}.tmp`;
     fs.writeFileSync(temp, text);
-    fs.renameSync(temp, file);
+    settled(temp);
+    patient(() => fs.renameSync(temp, file));
+};
+// what went wrong, for somebody who does not read error codes
+export const full = (err) => /^(ENOSPC|EDQUOT)$/.test(err?.code);
+export const writeJson = (file, value) => {
+    const text = asText(value);
+    if (fs.existsSync(file) && fs.readFileSync(file, 'utf8') === text) return false;
+    writeText(file, text);
     return true;
 };
-const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-// one writer at a time for the files several commands may change at once
+// One writer at a time for the files several commands, and the open workbench, may change at once. A lock is a folder that
+// says whose it is: the process, and a word of its own that no other lock ever has. How long it has been held says nothing;
+// it is taken over only when its process is gone. (One that says nothing is an older version's: after two minutes.)
+const held = new Map(); // lock → its word
+const gone = ({ pid, at }) => {
+    if (pid === process.pid) return true; // ours are in `held`, and never get here: an earlier process had this number
+    if (at < Date.now() - os.uptime() * 1000 - 60e3) return true; // from before this machine was last started
+    try {
+        process.kill(pid, 0);
+        return false;
+    } catch (err) {
+        return err.code === 'ESRCH';
+    }
+};
+const owner = (lock) => {
+    try {
+        return JSON.parse(fs.readFileSync(path.join(lock, 'owner'), 'utf8'));
+    } catch {
+        const since = fs.statSync(lock, { throwIfNoEntry: false })?.mtimeMs;
+        return since ? { word: `none-${Math.round(since)}`, since } : null;
+    }
+};
+const dead = (who) => (who.pid ? gone(who) : Date.now() - who.since > 120e3);
+const word = () => crypto.randomBytes(8).toString('hex');
+const sign = (own) => JSON.stringify({ pid: process.pid, word: own, at: Date.now() });
+// Takes a lock or a sign away in one step, under a name nobody looks for, and only then deletes it. Deleted where it stands,
+// it would be an empty folder for a moment: another's sign could be put in its place, or it would say nothing if we died there.
+const takeOff = (dir) => {
+    const old = `${dir}-old-${word()}`;
+    try {
+        patient(() => fs.renameSync(dir, old));
+    } catch (err) {
+        if (err.code === 'ENOENT') return;
+        throw err;
+    }
+    patient(() => fs.rmSync(old, { recursive: true, force: true }));
+};
+// Clears the lock of a process that is gone. Only one may: whoever first puts up a sign with the dead lock's word on it, in
+// one step, already signed. Then it looks again whether that lock still is the one there. Nobody but the holder of the sign
+// takes that lock away, so between looking and clearing nothing can come in its place. One that dies with its sign up is
+// followed by whoever puts up a sign with that one's word.
+const clear = (lock, was, on = was.word) => {
+    const turn = `${lock}-clear-${on}`;
+    const own = word();
+    const mine = `${lock}-sign-${own}`;
+    fs.mkdirSync(mine);
+    fs.writeFileSync(path.join(mine, 'owner'), sign(own));
+    try {
+        fs.renameSync(mine, turn); // a folder with something in it is never written over
+    } catch {
+        fs.rmSync(mine, { recursive: true, force: true });
+        const other = owner(turn);
+        if (other?.pid && gone(other)) clear(lock, was, other.word) && takeOff(turn);
+        return false;
+    }
+    try {
+        if (owner(lock)?.word === was.word) takeOff(lock);
+        return true;
+    } finally {
+        takeOff(turn);
+    }
+};
+// One try: true when it is ours now. It is made beside its place, already signed, and put there in one step: one that dies
+// half-way, or finds no room to sign, leaves nothing in the way of the others.
+const grab = (lock) => {
+    const own = word();
+    const mine = `${lock}-new-${own}`;
+    try {
+        if (!fs.existsSync(lock)) {
+            fs.mkdirSync(mine);
+            fs.writeFileSync(path.join(mine, 'owner'), sign(own));
+            fs.renameSync(mine, lock); // a folder with something in it is never written over
+            held.set(lock, own);
+            litter(lock);
+            return true;
+        }
+    } catch (err) {
+        fs.rmSync(mine, { recursive: true, force: true });
+        if (!/^(EEXIST|ENOTEMPTY|EPERM|EACCES|ENOENT)$/.test(err.code)) throw err;
+    }
+    const who = owner(lock);
+    if (who && dead(who)) clear(lock, who);
+    return false;
+};
+// what those that died half-way left beside it
+const litter = (lock) => {
+    const name = `${path.basename(lock)}-new-`;
+    for (const f of fs.readdirSync(path.dirname(lock)).filter((x) => x.startsWith(name))) {
+        const left = path.join(path.dirname(lock), f);
+        const who = owner(left);
+        try {
+            if (who && dead(who)) fs.rmSync(left, { recursive: true, force: true });
+        } catch {} // in nobody's way; the next one tries again
+    }
+};
+const drop = (lock) => {
+    if (owner(lock)?.word === held.get(lock)) takeOff(lock);
+    held.delete(lock);
+};
+process.on('exit', () => [...held.keys()].forEach(drop));
+// The one case nothing here can tell: its process is gone and another program has got the number since. A person can.
+const byHand = (lock) => {
+    const pid = owner(lock)?.pid;
+    const look = process.platform === 'win32' ? `tasklist /fi "PID eq ${pid}"` : `ps -p ${pid} -o command=`;
+    return pid ? `\n再跑还是这样，就看一眼它是谁：${look}\n是 wb.mjs，就等它写完。不是，说明锁是以前留下的，删掉这个文件夹再来：${lock}` : `\n锁在这里：${lock}`;
+};
+const late = (lock) => Object.assign(new Error(`等了很久，别的命令（进程 ${owner(lock)?.pid || '不知道'}）还没写完，这次什么也没写。${byHand(lock)}`), { busy: true });
 export const locked = (dir, work) => {
     const lock = path.join(dir, '.lock');
+    if (held.has(lock)) return work(); // held already, further up
     fs.mkdirSync(dir, { recursive: true });
-    for (let i = 0; ; i++) {
-        try {
-            fs.mkdirSync(lock);
-            break;
-        } catch (err) {
-            if (err.code !== 'EEXIST' && err.code !== 'EPERM') throw err;
-            const age = Date.now() - (fs.statSync(lock, { throwIfNoEntry: false })?.mtimeMs ?? Date.now());
-            if (age > 120e3) fs.rmSync(lock, { recursive: true, force: true });
-            else if (i > 600) throw new Error(`等不到写入的锁：${lock}`);
-            sleep(100);
-        }
+    for (let i = 0; !grab(lock); i++) {
+        if (i > 600) throw late(lock);
+        sleep(i < 20 ? 25 : 100);
     }
     try {
         return work();
     } finally {
-        fs.rmSync(lock, { recursive: true, force: true });
+        drop(lock);
     }
+};
+// The same for the open workbench, which has others to answer while it waits
+export const soon = async (dir, work) => {
+    const lock = path.join(dir, '.lock');
+    fs.mkdirSync(dir, { recursive: true });
+    for (let i = 0; !grab(lock); i++) {
+        if (i > 150) throw late(lock);
+        await new Promise((ok) => setTimeout(ok, i < 20 ? 25 : 100));
+    }
+    try {
+        return work();
+    } finally {
+        drop(lock);
+    }
+};
+
+// ---- one place for what the reader wrote ----
+// A project's worktrees each have a copy of the cards, which is right: a card belongs to its branch. The reader's notes and
+// choices, and what was read for the overview, are in no branch, so they are in one folder: the one the workbench was
+// opened in. It is remembered in the repository's own settings, which all its worktrees share, or typed into local.json.
+const git = (root, ...a) => {
+    try {
+        return execFileSync('git', ['-C', root, ...a], { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    } catch {
+        return '';
+    }
+};
+const tracked = (root) => !!git(root, 'ls-files', '--', 'workbench.json'); // only a folder that is in the repository can be in several worktrees
+const homeKey = (root) => `workbench.${git(root, 'rev-parse', '--show-prefix').replace(/\/$/, '')}.home`;
+export const samePlace = (a, b) => {
+    const real = (p) => {
+        const r = fs.realpathSync.native(p);
+        return process.platform === 'win32' ? r.toLowerCase() : r;
+    };
+    return fs.existsSync(a) && fs.existsSync(b) && real(a) === real(b);
+};
+export function homeOf(root) {
+    const said = readJson(path.join(root, 'local.json'), {}).home;
+    const home = said ? path.resolve(root, said) : tracked(root) ? git(root, 'config', '--get', homeKey(root)) : '';
+    if (!home || samePlace(home, root)) return null;
+    if (!fs.existsSync(path.join(home, 'workbench.json'))) throw new Error(`用户的批注记在 ${home}，那个文件夹现在没有了。什么也没做。\n在要接着用的工作区里跑 wb home --here，再用 wb restore 从备份找回批注`);
+    return home;
+}
+export const setHome = (root) => tracked(root) && (git(root, 'config', '--local', homeKey(root), path.resolve(root)), true);
+// notes in another worktree that this one does not know of
+export const elsewhere = (root) => {
+    if (!tracked(root)) return [];
+    const rest = git(root, 'rev-parse', '--show-prefix');
+    return git(root, 'worktree', 'list', '--porcelain').split('\n').filter((l) => l.startsWith('worktree ')).map((l) => path.join(l.slice(9), rest)).filter((d) => !samePlace(d, root) && fs.existsSync(path.join(d, 'notes.json')));
 };
 
 export function openData(dir) {
@@ -73,7 +250,7 @@ export function openData(dir) {
         if (!card) throw new Error(`没有「${name}」这张卡。现有：${cards().map((c) => c.name).join('、') || '一张也没有'}`);
         return card;
     };
-    return { root, config, project, at, library, cards, cardFile, findCard, auto: (f) => path.join(root, 'auto', f) };
+    return { root, config, project, at, library, cards, cardFile, findCard, auto: (f) => path.join(root, 'auto', f), one: (work) => locked(path.join(root, 'auto'), work), soon: (work) => soon(path.join(root, 'auto'), work) };
 }
 
 // ---- library ----
@@ -135,9 +312,12 @@ export function keep(library, wants, { limitMB = Infinity } = {}) {
             return id;
         });
         if (previews.length) {
-            const run = spawnSync(process.env.PYTHON || 'python', ['-X', 'utf8', path.join(HERE, 'previews.py')], {
-                input: JSON.stringify(previews), encoding: 'utf8', windowsHide: true, maxBuffer: 2 ** 26
-            });
+            // whichever name Python goes by here: a Mac has no `python`, Windows no `python3`
+            let run;
+            for (const name of [process.env.PYTHON, 'python3', 'python'].filter(Boolean)) {
+                run = spawnSync(name, ['-X', 'utf8', path.join(HERE, 'previews.py')], { input: JSON.stringify(previews), encoding: 'utf8', windowsHide: true, maxBuffer: 2 ** 26 });
+                if (run.status === 0) break;
+            }
             if (run.status !== 0) problems.push(`没做成预览（要 Python 和 Pillow）：${(run.stderr || String(run.error || '')).trim().slice(-300)}`);
             else for (const [id, size] of Object.entries(JSON.parse(run.stdout))) {
                 if (size.error) problems.push(`${index.assets[id].from}：${size.error}`);
@@ -151,35 +331,209 @@ export function keep(library, wants, { limitMB = Infinity } = {}) {
 }
 
 // ---- notes ----
-export const notesFile = (data) => path.join(data.root, 'notes.json');
-export const readNotes = (data) => readJson(notesFile(data), { notes: [] }).notes;
+export const notesFile = (data) => path.join(data.home || data.root, 'notes.json');
+// What the file says, or an error that says so: one that cannot be read, or that is empty, is not the same as no notes
+export const parseNotes = (text) => {
+    const all = JSON.parse(text);
+    const thing = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+    const lists = ['notes', 'locks', 'decisions', 'approved', 'dropped', 'away'];
+    if (!thing(all) || lists.some((k) => all[k] !== undefined && !Array.isArray(all[k])) || !(all.notes || []).every(thing)) throw new Error('里面不是批注');
+    return all;
+};
+const UNREAD = '批注的文件坏了，现在读不出来，也存不了';
+export const notesText = (data) => (fs.existsSync(notesFile(data)) ? patient(() => fs.readFileSync(notesFile(data), 'utf8')) : null);
+export const everyNote = (data, text = notesText(data)) => {
+    if (text === null) return {};
+    try {
+        return parseNotes(text);
+    } catch (err) {
+        // `unread`: the page says it in its own words
+        throw Object.assign(new Error(`${UNREAD}，这次什么也没写：${notesFile(data)}（${err.message}）。用 wb restore 看有哪几份备份`), { unread: UNREAD });
+    }
+};
+export const unreadable = (data) => {
+    try {
+        return everyNote(data), '';
+    } catch (err) {
+        return err.unread || err.message;
+    }
+};
+// Taken away from inside a report: kept in the file, shown nowhere but in `wb notes --all`
+export const allNotes = (data) => everyNote(data).notes || [];
+export const readNotes = (data) => allNotes(data).filter((n) => n.state !== 'deleted');
+// What a note says, in short: two that say the same have the same one. Worked out when asked for and kept nowhere. Not in
+// it: who is on it, what was answered, when it was saved.
+export const noteMark = (n) => crypto.createHash('sha256').update(JSON.stringify([n.note || '', n.tag || '', n.imgs || [], n.quote || '', n.kind || '', n.path || '', n.addr || ''])).digest('hex').slice(0, 8);
+const openNotes = (data) => {
+    const before = notesText(data);
+    return { file: notesFile(data), before, all: { ...everyNote(data, before) } };
+};
 export const changeNotes = (data, change) =>
-    locked(path.join(data.root, 'auto'), () => {
-        const all = { ...readJson(notesFile(data), {}) };
+    locked(path.join(data.home || data.root, 'auto'), () => {
+        const { file, before, all } = openNotes(data);
         all.notes ||= [];
         const result = change(all.notes, all);
-        writeJson(notesFile(data), all);
+        if (backing.on && before && asText(all) !== before) backup(data, before);
+        writeJson(file, all);
         return result;
     });
+// The reader's words, put down. Changed after somebody had said it was dealt with, a note is open again: what was dealt with
+// was the old wording. That, and the answer to it, stay in its history. The same words sent again change nothing.
+export function saveNote(notes, id, next) {
+    const old = notes.find((n) => n.id === id);
+    if (!old) return notes.push({ id, state: 'open', ...next });
+    const now = { ...old, ...next, on: old.on };
+    if (now.on === undefined) delete now.on;
+    if (noteMark(now) !== noteMark(old)) {
+        const { note, tag, imgs, addr, saved, state, reply, handled, doneIn } = old;
+        if (old.via || state === 'done') now.history = [...(old.history || []), { note, tag, imgs, addr, saved, ...(state === 'done' ? { reply, handled, doneIn } : {}) }].slice(-20);
+        if (state === 'done') ['reply', 'handled', 'doneIn', 'who'].forEach((k) => delete now[k]);
+        now.state = 'open';
+    } else if (old.state === 'deleted') now.state = 'open'; // taken back
+    if (now.state === 'open') delete now.deleted;
+    for (const k of Object.keys(old)) delete old[k];
+    Object.assign(old, now);
+}
+// ---- copies of them ----
+// They are in no git, so copies are kept with the library: before a command changes them, every now and then while the
+// workbench is open, and when asked for. Kept: the newest 30, and the last one of each of the 30 days before today.
+export const backing = { on: false };
+const KEEP = 30;
+// Projects may share a library: each has a folder of its own there, named after where its notes are, which it also says
+const backupsIn = (data) => path.join(data.library, 'backups');
+const shortOf = (root) => {
+    const real = fs.existsSync(root) ? fs.realpathSync.native(root) : path.resolve(root);
+    return crypto.createHash('sha256').update(process.platform === 'win32' ? real.toLowerCase() : real).digest('hex').slice(0, 12);
+};
+export const backupDir = (data) => path.join(backupsIn(data), shortOf(data.home || data.root));
+const COPY = /^notes-\d{8}-\d{9}\.json$/;
+const ownDir = (data) => {
+    const dir = backupDir(data);
+    writeJson(path.join(dir, 'whose.json'), { root: path.resolve(data.home || data.root), name: data.config.title });
+    return dir;
+};
+const foldersIn = (data) => (fs.existsSync(backupsIn(data)) ? fs.readdirSync(backupsIn(data), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name) : []);
+// everybody's: what cleaning up has to go by
+export const allBackups = (data) => {
+    const files = [backupsIn(data), ...foldersIn(data).map((d) => path.join(backupsIn(data), d))].flatMap((d) => (fs.existsSync(d) ? fs.readdirSync(d).map((f) => path.join(d, f)) : []));
+    return { copies: files.filter((f) => /^notes-.*\.json$/.test(path.basename(f))), unreadable: files.filter((f) => /^unreadable-/.test(path.basename(f))) };
+};
+const whose = (file) => { try { return readJson(file, {}) || {}; } catch { return {}; } }; // one that cannot be read says nothing
+// Copies made for another folder that is gone, or whose notes are kept here now. Listed apart, with their folder in front,
+// and taken only by that name. A project that still keeps its own notes keeps its copies to itself.
+export const orphans = (data) =>
+    foldersIn(data).flatMap((d) => {
+        const { root, name: of } = whose(path.join(backupsIn(data), d, 'whose.json'));
+        if (!root || path.join(backupsIn(data), d) === backupDir(data)) return [];
+        if (fs.existsSync(path.join(root, 'workbench.json'))) try {
+            const home = homeOf(root);
+            if (!home || !samePlace(home, data.home || data.root)) return [];
+        } catch { return []; }
+        return fs.readdirSync(path.join(backupsIn(data), d)).filter((f) => COPY.test(f)).sort().reverse().map((f) => ({ name: `${d}/${f}`, root, of }));
+    });
+export const backupFile = (data, name) => (COPY.test(name) ? path.join(backupDir(data), name) : path.join(backupsIn(data), name));
+export const backups = (data) => (fs.existsSync(backupDir(data)) ? fs.readdirSync(backupDir(data)).filter((f) => COPY.test(f)).sort().reverse() : []);
+// One that cannot be read is no copy of anything: it throws, and nothing is put away or pushed out
+export function backup(data, text = notesText(data)) {
+    if (text === null) return null;
+    everyNote(data, text);
+    const dir = ownDir(data);
+    const old = backups(data);
+    if (old[0] && fs.readFileSync(path.join(dir, old[0]), 'utf8') === text) return { file: old[0], fresh: false };
+    const two = (n, w = 2) => String(n).padStart(w, '0');
+    // later than the newest one, whatever the clock says
+    let name;
+    for (let t = Date.now(); !name || name <= (old[0] || ''); t++) {
+        const d = new Date(t);
+        name = `notes-${d.getFullYear()}${two(d.getMonth() + 1)}${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}${two(d.getSeconds())}${two(d.getMilliseconds(), 3)}.json`;
+    }
+    writeText(path.join(dir, name), text);
+    const days = new Set();
+    for (const [i, f] of backups(data).entries()) {
+        const day = f.slice(6, 14);
+        if (i >= KEEP && (days.has(day) || days.size >= KEEP)) fs.rmSync(path.join(dir, f), { force: true });
+        days.add(day);
+    }
+    return { file: name, fresh: true };
+}
+// Puts back what is missing. A copy only adds: whatever is there now stays as it is, or what has been dealt with since would
+// be dealt with a second time. What the reader took away is written down as taken away, and does not come back.
+const same = { notes: (x) => x.id, decisions: (x) => `${x.thing} ${x.at}`, locks: (x) => x.addr, approved: (x) => x.card, dropped: (x) => `${x.thing} ${x.at}` };
+export function putTogether(now, copy) {
+    const out = { ...copy, ...now };
+    const added = {};
+    const away = new Set((now.away || []).map((a) => `${a.what} ${a.id}`));
+    for (const [k, key] of Object.entries(same)) {
+        if (!now[k] && !copy[k]) continue;
+        const has = new Set((now[k] || []).map(key));
+        const more = (copy[k] || []).filter((x) => !has.has(key(x)) && !away.has(`${k} ${key(x)}`));
+        added[k] = more.length;
+        out[k] = [...(now[k] || []), ...more];
+    }
+    if (added.decisions) out.decisions.sort((a, b) => (a.void && !b.void ? -1 : b.void && !a.void ? 1 : String(a.at).localeCompare(String(b.at)))); // the last one holds
+    if (now.reports || copy.reports) out.reports = joinReports(now.reports, copy.reports, added);
+    return { out, added };
+}
+export const restore = (data, name) =>
+    locked(path.join(data.home || data.root, 'auto'), () => {
+        let copy;
+        try {
+            copy = parseNotes(fs.readFileSync(backupFile(data, name), 'utf8'));
+        } catch {
+            throw new Error(`${name} 这一份读不出来，什么也没换。换一份再来`);
+        }
+        const file = notesFile(data);
+        const text = notesText(data);
+        const last = fs.statSync(file, { throwIfNoEntry: false })?.mtime.toISOString();
+        let now = null;
+        try {
+            now = text === null ? null : parseNotes(text);
+        } catch {}
+        // what was agreed to back then may have been done, or taken back, since: it is asked again
+        for (const d of copy.decisions || []) if (loose(d)) d.void = { at: new Date().toISOString(), why: '这是从备份补回来的' };
+        const { out, added } = now ? putTogether(now, copy) : { out: copy, added: { notes: (copy.notes || []).length } };
+        const wrong = badReports(out.reports);
+        if (wrong) throw new Error(`合起来以后报告对不上，什么也没换：${wrong}`);
+        const lost = markLost(data, out.reports);
+        // what could not be read is kept beside the copies, under a name that is not one of theirs
+        let aside = null;
+        if (now) backup(data, text);
+        else if (text) {
+            for (let i = 1; !aside || fs.existsSync(aside); i++) aside = path.join(ownDir(data), `unreadable-${path.basename(name, '.json')}${i > 1 ? `-${i}` : ''}.txt`);
+            writeText(aside, text);
+        }
+        writeJson(file, out);
+        return { added, lost, aside, notes: (out.notes || []).filter((n) => n.state !== 'deleted').length, blind: !now, last };
+    });
 // What the reader is happy with and wants left alone, one per thing. Notes written as 「留着」 before there were locks count too.
-const kept = (n) => n.tag === '留着' && n.state !== 'done';
+// One that came through a report's page does not: a script in that page can write it as well as the reader can.
+const kept = (n) => n.tag === '留着' && n.state === 'open' && !n.via;
 export const readLocks = (data) => {
-    const all = readJson(notesFile(data), {});
+    const all = everyNote(data);
     const out = new Map();
     for (const n of (all.notes || []).filter(kept)) out.set(subject(n.addr), { addr: subject(n.addr), seen: n.addr, view: n.view, at: n.at });
     for (const l of all.locks || []) out.set(l.addr, l);
     return [...out.values()];
 };
 // The cards the reader said are right as they are. Each holds for the version it was given to.
-export const readApprovals = (data) => readJson(notesFile(data), {}).approved || [];
+export const readApprovals = (data) => everyNote(data).approved || [];
+// taken back by the reader: no copy brings it back
+const away = (all, what, id, on) => {
+    const rest = (all.away || []).filter((a) => a.what !== what || a.id !== id);
+    if (!on) rest.push({ what, id, at: new Date().toISOString() });
+    if (rest.length) all.away = rest;
+    else delete all.away;
+};
 export const setApproval = (data, card, mark, on) =>
     changeNotes(data, (_, all) => {
         all.approved = (all.approved || []).filter((a) => a.card !== card);
+        away(all, 'approved', card, on);
         if (on) all.approved.push({ card, mark, at: new Date().toISOString() });
     });
 export const setLock = (data, lock, on) =>
     changeNotes(data, (notes, all) => {
         all.locks = (all.locks || []).filter((l) => l.addr !== lock.addr);
+        away(all, 'locks', lock.addr, on);
         if (on) all.locks.push(lock);
         else for (const n of notes) if (kept(n) && subject(n.addr) === lock.addr) Object.assign(n, { state: 'done', reply: '你解锁了', handled: new Date().toISOString() });
     });

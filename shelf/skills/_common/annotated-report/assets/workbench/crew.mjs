@@ -1,6 +1,7 @@
 // crew.mjs — who had a hand in something, and with which model. Reads the records an agent tool keeps of its sessions:
 // where they are and what the fields are called is the project's setting (`crew.read`), nothing here knows any one tool.
 // Everyone who has had a hand in something is kept in the project's crew.json, because those records get cleared away.
+import { waysOf } from './ways.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,7 +12,7 @@ const CHUNK = 2 ** 22;
 
 const crewFile = (data) => path.join(data.root, 'crew.json');
 export const readCrew = (data) => readJson(crewFile(data), {});
-export const settings = (config) => ({ efforts: config.crew?.efforts || EFFORTS, models: config.crew?.models || {} });
+export const settings = (config) => ({ ways: waysOf(config), efforts: config.crew?.efforts || EFFORTS, models: config.crew?.models || {} });
 
 const home = (p) => p.replace(/^~(?=[\\/])/, os.homedir());
 const at = (o, field) => field.split('.').reduce((v, k) => v?.[k], o);

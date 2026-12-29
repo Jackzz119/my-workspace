@@ -16,6 +16,21 @@ export function h(tag, props, ...kids) {
     return el;
 }
 
+// What a thing is called. One that no source gave a name goes by its number: a ticket's, as the project writes it (refs), or
+// that of its own link; with none of them it says so
+export const numberOf = (t, refs = []) => (t.links || []).find((l) => l?.text && l.text.toLowerCase() === t.id)?.text || (refs.some((r) => new RegExp(`^(?:${r.find})$`).test(String(t.id).toUpperCase())) ? t.id.toUpperCase() : '');
+export const nameless = (t) => !String(t.title ?? '').trim();
+export const nameOf = (t, refs) => (nameless(t) ? numberOf(t, refs) || '没有名字' : String(t.title));
+// One of many that cannot be drawn says so in its own place; the others never notice
+export const orSay = (t, refs, make) => {
+    try {
+        return make();
+    } catch (err) {
+        console.error(`画不出来：${t?.id}`, err);
+        return [h('p', { class: 'old' }, `${numberOf(t, refs) || t.id || ''} 这一件显示不出来。`.trim())];
+    }
+};
+
 const INLINE = /(`[^`]+`)|(\*\*[\s\S]+?\*\*)|!?\[([^\]]*)\]\(([^)\s]+)\)|(https?:\/\/[^\s）)，。]+)/g;
 export function inline(text) {
     const out = [];

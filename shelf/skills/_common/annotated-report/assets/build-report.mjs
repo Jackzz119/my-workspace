@@ -3,7 +3,7 @@
 // annotation layer is inlined. The default template follows the claude.ai artifact page contract, so the output can
 // be published as it is.
 //   node <skill dir>/assets/build-report.mjs <src.md> <out.html> --title "…" --source "<repo path>"
-//        [--template <file>] [--repo-url <base>] [--attach <path in the artifact>=<file> …]
+//        [--template <file>] [--repo-url <base>] [--attach <path in the artifact>=<file> …] [--media <folder name>]
 //
 // One report is one scope. Files published with the report (clickable drafts) are given with --attach, once each:
 // comps/a.html=<file> writes that page beside the built one, at <out dir>/comps/a.html, with the annotation layer
@@ -26,7 +26,11 @@
 //   {.class …} or {caption: …} alone on a line applies to the next list or table; {.bugs .p1} adds severity chips.
 //   [[anchor]] at the start of a list item makes it an item of its own, with that anchor.
 //   ![caption](path) alone on a line embeds that image in the page (a local file, relative to the source, becomes a
-//     data URI; images on consecutive lines sit side by side); its anchor is 4.1-f2.
+//     data URI; images on consecutive lines sit side by side); its anchor is 4.1-f2. A .mp4 or .webm is a clip with its
+//     controls, one beside another or beside an image just the same.
+//     --media <folder name> writes pictures and clips as files into that folder beside the page instead: for the
+//     workbench, whose reports keep them as files (wb report <id> <out.html>). One that is not there is a warning then, and
+//     the page says so in its place.
 //   inline: `code`, **bold**, [label](href); a repo path links under --repo-url, otherwise it shows as code; an href
 //     starting with ./ is a file published with the page (the artifact's own files) and opens in the same frame.
 //
@@ -42,7 +46,8 @@ const NUM = /^([一二三四五六七八九十百]+、|\d+(?:\.\d+)*\s|[A-Z]{1,3
 const LIST = /^(\s*)([-*]|\d+\.)\s+(.*)$/;
 const ATTR = /^\{([^#].*)\}$/;
 const IMG = /^!\[([^\]]*)\]\(([^)]+)\)$/;
-const MIME = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.svg': 'image/svg+xml' };
+const MIME = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.svg': 'image/svg+xml', '.mp4': 'video/mp4', '.webm': 'video/webm' };
+const CLIP = /\.(mp4|webm)$/i;
 const SHELL = /^(bash|sh|shell|zsh|console|powershell|pwsh|ps1|cmd|bat)$/;
 const WIDE = /[\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\ufe30-\ufe4f\uff00-\uffef]/; // CJK text and full-width marks
 
@@ -73,9 +78,18 @@ const textLength = (html) => unesc(html.replace(/<[^>]+>/g, '')).replace(/\s/g, 
 
 /**
  * Renders `source` (the dialect) to { title, toc, lead, body, stats, warnings }; `repoUrl` is the base for repo-path
- * links, `baseDir` the folder local image paths are read from.
+ * links, `baseDir` the folder local image paths are read from; `media` the folder beside the page they are to be kept in.
  */
-export function renderReport(source, { repoUrl = '', baseDir = process.cwd() } = {}) {
+export function renderReport(source, { repoUrl = '', baseDir = process.cwd(), media: mediaDir = '' } = {}) {
+    // the pictures and clips kept beside the page: the name each is written under → the file it is
+    const beside = new Map();
+    const nameFor = (file) => {
+        const { name, ext } = path.parse(file);
+        for (let i = 1; ; i++) {
+            const as = `${name}${i > 1 ? `-${i}` : ''}${ext}`;
+            if (!beside.has(as) || beside.get(as) === file) return beside.set(as, file), encodeURIComponent(as);
+        }
+    };
     const base = repoUrl && !repoUrl.endsWith('/') ? `${repoUrl}/` : repoUrl;
     const lines = source.replace(/\r\n?/g, '\n').split('\n');
     let title = '';
@@ -184,10 +198,17 @@ export function renderReport(source, { repoUrl = '', baseDir = process.cwd() } =
             if (!/^(data:|https?:)/.test(src)) {
                 const file = path.resolve(baseDir, src);
                 const mime = MIME[path.extname(file).toLowerCase()];
-                if (!mime) throw new Error(`not an image type the page can embed: ${src}`);
-                const bytes = fs.readFileSync(file);
-                stats.imageBytes += bytes.length;
-                src = `data:${mime};base64,${bytes.toString('base64')}`;
+                if (!mime) throw new Error(`not an image or clip type the page can show: ${src}`);
+                if (mediaDir) {
+                    if (!fs.existsSync(file)) warnings.push(`not found: ${src}; the page says so in its place`);
+                    src = `${mediaDir}/${nameFor(file)}`;
+                } else {
+                    const bytes = fs.readFileSync(file);
+                    stats.imageBytes += bytes.length;
+                    if (CLIP.test(file) && bytes.length > 5e6)
+                        warnings.push(`${src} is ${(bytes.length / 1e6).toFixed(0)} MB inside the page; --media <folder> keeps it as a file`);
+                    src = `data:${mime};base64,${bytes.toString('base64')}`;
+                }
             }
             stats.images++;
             held('images');
@@ -202,6 +223,8 @@ export function renderReport(source, { repoUrl = '', baseDir = process.cwd() } =
             const caption = alt ? `<figcaption>${inline(alt)}</figcaption>` : '';
             // a picture written into the page is laid out at once: loaded late, it would push the place a link jumps to
             const lazy = src.startsWith('data:') ? '' : ' loading="lazy"';
+            if (CLIP.test(href) || src.startsWith('data:video/'))
+                return `<figure class="img" data-anchor="${esc(count('f'))}"><video src="${esc(src)}" aria-label="${esc(alt)}" controls playsinline preload="metadata"></video>${caption}</figure>`;
             return `<figure class="img" data-anchor="${esc(count('f'))}"><img src="${esc(src)}" alt="${esc(alt)}"${lazy}>${caption}</figure>`;
         });
         return `<div class="figs">${items.join('')}</div>`;
@@ -474,7 +497,7 @@ export function renderReport(source, { repoUrl = '', baseDir = process.cwd() } =
     const body = parse(lines, true);
     // what shows before anything is opened: the summary and the body, less what the folds hold
     stats.visibleChars = textLength((state.lead || '') + body) - stats.foldedChars;
-    return { title, toc: tocHtml(toc), entries: toc.length, lead: state.lead || '', body, stats, warnings, files };
+    return { title, toc: tocHtml(toc), entries: toc.length, lead: state.lead || '', body, stats, warnings, files, beside };
 }
 
 // the contents: ## entries, each with its ### entries nested
@@ -504,8 +527,8 @@ function tocHtml(toc) {
  * The finished page: `markdown` rendered into `template`, with the annotation layer inlined; `attach` lists the
  * report's own pages as [{ as: 'comps/a.html', html }], returned as `pages` ready to publish beside it.
  */
-export function buildReport(markdown, { title, source = '', template, repoUrl, baseDir, attach = [] } = {}) {
-    const report = renderReport(markdown, { repoUrl, baseDir });
+export function buildReport(markdown, { title, source = '', template, repoUrl, baseDir, media, attach = [] } = {}) {
+    const report = renderReport(markdown, { repoUrl, baseDir, media });
     const shell = template ?? fs.readFileSync(path.join(here, 'report-template.html'), 'utf8');
     const now = new Date();
     const date = [now.getFullYear(), now.getMonth() + 1, now.getDate()]
@@ -561,7 +584,7 @@ function attachPages(attach, { report, source, title }) {
 const real = (file) => fs.realpathSync(path.resolve(file));
 if (process.argv[1] && real(process.argv[1]) === real(fileURLToPath(import.meta.url))) {
     const [files, options] = [[], {}];
-    const flags = { '--title': 'title', '--source': 'source', '--template': 'template', '--repo-url': 'repoUrl' };
+    const flags = { '--title': 'title', '--source': 'source', '--template': 'template', '--repo-url': 'repoUrl', '--media': 'media' };
     const attach = [];
     for (let i = 2; i < process.argv.length; i++) {
         const arg = process.argv[i];
@@ -573,7 +596,7 @@ if (process.argv[1] && real(process.argv[1]) === real(fileURLToPath(import.meta.
     }
     if (files.length !== 2) {
         process.stderr.write(
-            'usage: node build-report.mjs <src.md> <out.html> --title "…" --source "<repo path>" [--template <file>] [--repo-url <base>] [--attach <path>=<file> …]\n'
+            'usage: node build-report.mjs <src.md> <out.html> --title "…" --source "<repo path>" [--template <file>] [--repo-url <base>] [--attach <path>=<file> …] [--media <folder name>]\n'
         );
         process.exit(1);
     }
@@ -596,6 +619,12 @@ if (process.argv[1] && real(process.argv[1]) === real(fileURLToPath(import.meta.
         const to = path.join(path.dirname(path.resolve(files[1])), p.as);
         fs.mkdirSync(path.dirname(to), { recursive: true });
         fs.writeFileSync(to, p.html);
+    }
+    for (const [as, file] of report.beside) {
+        const to = path.join(path.dirname(path.resolve(files[1])), options.media, as);
+        fs.mkdirSync(path.dirname(to), { recursive: true });
+        if (fs.existsSync(file)) fs.copyFileSync(file, to);
+        else fs.rmSync(to, { force: true }); // not the one from last time either
     }
     const summary = { page: path.resolve(files[1]), bytes: Buffer.byteLength(html), contents: report.entries };
     if (pages.length) summary.attached = pages.map((p) => p.as);

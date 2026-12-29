@@ -35,6 +35,7 @@ th{color:var(--mute);font-weight:500}
 .top nav a{padding:6px 12px;border-radius:8px;color:var(--mute)}
 .top nav a:hover{background:var(--soft);text-decoration:none}
 .top nav a[aria-current]{color:var(--hi);background:var(--live-bg);font-weight:600}
+.health:empty{display:none}.health .state{white-space:normal}
 .fresh{border:0;color:var(--mute);background:none;font-size:13px;white-space:nowrap}
 main{max-width:1320px;margin:0 auto;padding:22px 24px 110px;display:grid;gap:18px;grid-template-columns:minmax(0,1fr)}
 section{display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
@@ -46,7 +47,7 @@ section{display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
 .chip,.state{display:inline-block;font-size:12.5px;line-height:1.5;padding:1px 8px;border-radius:6px;background:var(--soft);color:var(--mute);white-space:nowrap}
 .chip{white-space:normal}
 a.chip{color:var(--hi)}
-.state.ok{background:var(--ok-bg);color:var(--ok)}.state.bad{background:var(--bad-bg);color:var(--bad)}.state.live{background:var(--live-bg);color:var(--live)}
+.state.ok{background:var(--ok-bg);color:var(--ok)}.state.bad{background:var(--bad-bg);color:var(--bad)}.state.live{background:var(--live-bg);color:var(--live)}.state.you{background:var(--fg);color:var(--card)}
 
 .tabs{display:flex;flex-wrap:wrap;gap:6px}
 .tabs small{margin-left:6px;color:inherit}
@@ -85,6 +86,12 @@ a.chip{color:var(--hi)}
 .two.wide{grid-template-columns:minmax(0,3fr) minmax(280px,2fr)}
 .two>div{display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
 .facts{display:grid;gap:8px}
+/* made of: the way on the left, once; what it does on the right */
+.way{grid-template-columns:7em minmax(0,1fr);gap:6px 16px;padding-top:12px;border-top:1px solid var(--line)}
+.way h5{font-size:14px;color:var(--mute);font-weight:600}
+.way ul{display:grid;gap:12px 28px;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr))}
+.way p{max-width:62ch}
+.files{display:flex;flex-wrap:wrap;gap:4px 8px;margin-top:2px}
 .fact{display:grid;grid-template-columns:5.5em minmax(0,1fr);gap:10px}
 .fact dt{color:var(--mute);font-size:13px;line-height:1.85}
 .fact dd{margin:0;overflow-wrap:anywhere}
@@ -117,6 +124,7 @@ hr{border:0;border-top:1px solid var(--line);width:100%}
 .stage{position:relative;overflow:hidden;border-radius:var(--r);background:var(--stage) repeating-conic-gradient(var(--check) 0 25%,transparent 0 50%) 0 0/22px 22px;display:grid;place-items:center}
 .stage>img,.stage>canvas{max-width:100%;max-height:min(72vh,760px);width:auto;height:auto;display:block}
 .stage>img{cursor:zoom-in}
+.stage>.nopic{padding-top:44px;padding-bottom:14px}
 figcaption,.over>span{position:absolute;left:8px;top:8px;background:#0b0e14d9;color:#fff;font-size:12.5px;padding:2px 8px;border-radius:6px;pointer-events:none}
 .pair{display:grid;gap:10px;grid-template-columns:minmax(0,1fr)}
 .pair.n2{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
@@ -188,6 +196,27 @@ figcaption,.over>span{position:absolute;left:8px;top:8px;background:#0b0e14d9;co
 .screens.n2{grid-template-columns:repeat(2,minmax(0,460px))}
 .screens>div{display:grid;gap:8px}
 .screens .row{justify-content:space-between}
+.reports{display:grid;gap:12px}
+/* one report: its line of facts, then the report itself for the rest of the window */
+main.report:has(.reader){max-width:none;padding:0;gap:0}
+.reader{display:grid;grid-template-rows:auto minmax(0,1fr);height:calc(100dvh - var(--top,54px))}
+.reader iframe{height:100%;min-height:0;border-radius:0;background:var(--bg)}
+.reader-bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;padding:8px 24px;background:var(--card);border-bottom:1px solid var(--line)}
+.reader-bar>b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:min(100%,36em)}
+.reader-ask:not([hidden]){display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 14px;align-items:center;padding:8px 24px;background:var(--card);border-bottom:1px solid var(--line)}
+.reader-ask p{margin:0;overflow-wrap:anywhere}.reader-ask .why,.reader-ask code,.reader-ask small{grid-column:1/-1}
+.reader-ask code{max-height:30vh;overflow:auto;overflow-wrap:anywhere;white-space:pre-wrap;direction:ltr;unicode-bidi:isolate}
+@media (max-height:480px){.reader-ask code{max-height:52px}}
+.editions{display:flex;gap:4px}
+.editions a{padding:4px 10px;border-radius:8px;color:var(--mute);font-size:14px}
+.editions a[aria-current]{color:var(--hi);background:var(--live-bg);font-weight:600}
+.reader-news{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin-left:auto;font-size:14px}
+/* the way back: at the left edge halfway down, the same place and look as a report's own 「回到报告」 */
+a.homeward,a.homeward:hover{text-decoration:none}
+a.homeward{position:fixed;z-index:30;display:inline-flex;align-items:center;background:var(--card);border:1px solid var(--line);top:50%;left:env(safe-area-inset-left);translate:0 -50%;min-height:44px;gap:6px;padding:0 14px 0 10px;border-left:0;border-radius:0 22px 22px 0;font-size:13px;box-shadow:0 3px 14px #0003;color:var(--fg)}
+.homeward::before{content:"←";font-weight:700}
+.read-it{display:inline-flex;align-items:center;min-height:32px;font-size:14px;font-weight:600}
+.read-it::after{content:"›";margin-left:4px}
 iframe{width:100%;height:calc(100vh - 210px);min-height:480px;border:0;border-radius:var(--r);background:#000}
 
 .player .stage>canvas{max-height:max(280px,calc(100vh - 470px))}
@@ -309,6 +338,8 @@ ul.hands{display:grid;gap:2px;margin:0!important;padding:0}.hands li{display:fle
  .screens,.screens.n2{grid-template-columns:minmax(0,1fr)}
  button,.button,select{min-height:42px}.layers a{padding-block:10px}
  .doc{padding:14px}
+ .way{grid-template-columns:minmax(0,1fr)}
+ .reader-bar{padding:6px 14px;gap:4px 12px}.reader-ask:not([hidden]){padding:8px 14px}.reader-news{margin-left:0;flex-basis:100%}main.report:has(.reader){padding:0}
  .gears button{grid-template-columns:1fr}.madeby summary .by{margin-left:0;flex-basis:100%}
  .model{height:min(270px,34vh)}.modeling .turn{display:contents}.modeling .eyeing{position:sticky;top:93px;z-index:6;margin:0 -14px;padding:0 14px 8px;background:var(--bg)}.part{scroll-margin-top:calc(min(270px,34vh) + 112px)}.angles{right:22px}
  .parts a{min-height:44px}.turn .row>small{flex-basis:100%;margin-bottom:-4px}

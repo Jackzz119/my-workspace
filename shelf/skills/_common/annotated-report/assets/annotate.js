@@ -36,6 +36,10 @@
     const S = { notes: [], marks: new Map(), maps: new Map(), pinned: [], marked: [] };
     // writes queued per note; notes moved here whose order is not written yet (how many moves), and where they were
     Object.assign(S, { writes: new Map(), held: new Map(), from: new Map() });
+    // notes whose words were turned away, and how; pictures that did not get in with a note, how many
+    Object.assign(S, { went: new Map(), less: new Map() });
+    // when the words were written that are through, or put away: an older copy that this browser cannot rewrite does not count
+    S.over = new Map();
     // the database's collection once known (null: none here); a move made before then waits for it
     S.ready = new Promise((ok) => (S.linked = ok));
     let root, ring, pins, chip, banner, pill, list, copier, badge, scrim, toastEl, hovered, raf, timer;
@@ -126,6 +130,8 @@ font-weight:700;line-height:20px}
 .ann-loc,.ann-hint{margin:0;font-size:13px;color:var(--ann-mute)}
 .ann-loc,.ann-quote,.ann-note{overflow-wrap:anywhere}
 .ann-hint:empty{display:none}
+.ann-lost{color:var(--ann-bad)}
+.ann-side>.ann-lost{order:-1}
 .ann-x{width:36px;height:36px;margin:-8px -10px -8px 0;border:0;background:none;color:var(--ann-mute);font-size:17px}
 .ann-jump{display:block;width:100%;padding:0;border:0;background:none;color:inherit;text-align:left}
 .ann-quote{margin:0;padding:6px 10px;border-left:3px solid var(--ann-ring);border-radius:4px;background:var(--ann-soft);font-size:14px;
@@ -224,9 +230,20 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
     // a note says something, in words or in pictures
     const kept = (n) => !!(n && n.id && (n.note || (Array.isArray(n.imgs) && n.imgs.length)));
     const tidy = (n) => ({ ...n, kind: /^[ten]$/.test(n.kind) ? n.kind : 'e', loc: n.loc || '', note: n.note || '' });
+    // A page around this one that keeps the report going (the workbench) puts window.__annotateHost there first:
+    // { drafts, keep(drafts), readonly, tell(note) }. The report's words may then change under the notes, so a note is
+    // only shown on the words it was written on; what is typed and not saved is kept by that page; an edition that is
+    // over is for reading only; tell() gives a line of its own under a note in the list.
+    const host = window.__annotateHost || null;
+    // where the notes are kept, when that is not the report itself: the workbench says so, on its own pages too
+    const bench = () => window.__annotateHome === '工作台';
+    const HOME = () => (bench() ? '工作台' : '报告');
+    const NOT_KEPT = () => `还没存进${HOME()}，先留在这${bench() ? '个浏览器里' : '台设备上'}，连上了会自己存`;
     // the report's pages: a note written on this page, the name of the page a note was written on ('' for the report)
     const ours = (n) => (n.page || '') === cfg.page;
     const pageOf = (n) => (n.page ? n.pname || n.page : '');
+    // a place as the reader sees it; what is kept and copied stays exact
+    const shown = (loc) => (window.__annotate.label ? window.__annotate.label(loc) : loc);
     const reportTitle = () => cfg.title || squash(document.title);
     // a note's page, from this one: the report's folder is where home points (or here, on the report)
     const pageUrl = (n) => {
@@ -240,14 +257,66 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
     const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
     const order = (a, b) => rank(a) - rank(b) || cmp(String(a.at), String(b.at)) || cmp(String(a.id), String(b.id));
     // storage can be missing or throw (private mode, blocked site data): the notes then live for this visit only
-    const load = () =>
+    const stored = (key, none) => attempt(() => JSON.parse(localStorage.getItem(key)), null) || none;
+    const load = (key = S.key) =>
         []
-            .concat(attempt(() => JSON.parse(localStorage.getItem(S.key)), []) || [])
+            .concat(stored(key, []))
             .flatMap((n) => (kept(n) ? [tidy(n)] : []))
             .sort(order);
-    const save = () =>
-        (S.volatile =
-            !attempt(() => (localStorage.setItem(S.key, JSON.stringify(S.notes)), true), false) && !S.cloud);
+    // Two lists by number, in this browser and, where it has no room for us, for this visit: `gone`, not to be brought back
+    // from the copy here; `del`, taken away by the reader and not yet taken away where notes are kept, with its wordings
+    const MEM = { gone: {}, del: {} };
+    const listed = (what) => ({ ...stored(`${S.key}:${what}`, {}), ...MEM[what] });
+    const relist = (what, put, out = []) => {
+        const all = { ...listed(what), ...put };
+        for (const id of out) delete all[id];
+        MEM[what] = Object.fromEntries(Object.entries(all).slice(-300));
+        attempt(() => localStorage.setItem(`${S.key}:${what}`, JSON.stringify(MEM[what])));
+        if (!host && attempt(() => localStorage.getItem(`${S.key}:${what}`)) === JSON.stringify(MEM[what])) MEM[what] = {};
+    };
+    const buried = () => new Set(Object.keys(listed('gone')));
+    const bury = (...ids) => {
+        relist('gone', Object.fromEntries(ids.map((id) => [id, 1])));
+        if (host) for (const id of ids) dropDraft('wait|' + id);
+    };
+    // Is this one still on its way to where notes are kept? `wait`: its words were changed here and that is not there yet
+    const up = (n) => (S.cloud || bench()) && (!n.cloud || n.wait);
+    // Another tab writes the same copy: what it has that only this browser holds is taken in, never written over
+    const join = () => {
+        if (host) return;
+        const gone = buried();
+        for (const x of load()) {
+            if (x.ed && x.ed <= S.over.get(x.id)) continue;
+            const mine = S.notes.find((n) => n.id === x.id);
+            if (!mine && !gone.has(x.id) && (!x.cloud || x.wait)) S.notes.push(x);
+            else if (mine && (x.wait || !x.cloud) && (x.ed || 0) > (mine.ed || 0) && x.note !== mine.note) Object.assign(mine, { note: x.note, ed: x.ed }, x.wait ? { wait: 1, bases: x.bases, own: x.own } : {});
+        }
+        S.notes = S.notes.filter((n) => !gone.has(n.id)).sort(order);
+    };
+    const save = () => {
+        join();
+        if (host) keepWaiting();
+        const ok = attempt(() => (localStorage.setItem(S.key, JSON.stringify(S.notes)), true), false);
+        if (!host) S.unkept = !ok; // nothing here holds them: only what is in the workbench, or the report, is kept
+        S.volatile = !ok && !S.cloud;
+    };
+    // In a frame there is no storage: what is not in the workbench yet is kept by the page around it, beside the drafts
+    const keepWaiting = () => {
+        const d = drafts();
+        let changed = false;
+        for (const n of S.notes) {
+            const key = 'wait|' + n.id;
+            const { extra, ...rest } = n;
+            const past = (x) => JSON.stringify([x.bases || [], x.own || []]);
+            if (!up(n)) d[key] && (delete d[key], (changed = true));
+            else if (!d[key] || d[key].text !== n.note || past(d[key]) !== past(n)) (d[key] = { text: n.note, at: Date.now(), bases: n.bases, own: n.own, n: { ...rest, on: n.on || (extra && extra.on) || host.on } }), (changed = true);
+        }
+        if (changed) S.put = putDrafts(d); // whether they are kept is known a moment later
+    };
+    const takeWaiting = () => {
+        for (const [key, d] of Object.entries(drafts()))
+            if (/^wait\|/.test(key) && d.n && !S.notes.some((n) => n.id === d.n.id && n.wait)) S.notes = S.notes.filter((n) => n.id !== d.n.id).concat(tidy({ ...d.n, note: d.text, bases: d.bases, own: d.own, extra: { on: d.n.on } })).sort(order);
+    };
     // The artifact's database, once it answers (claude.use('db'); null anywhere else). A note confirmed there carries
     // `cloud`; a confirmed note the database no longer has was cleared elsewhere (another device, or the agent after
     // handling the round) and goes here too, while one written before the database answered is sent up.
@@ -261,6 +330,7 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
         if (n.imgs && n.imgs.length) doc.imgs = n.imgs;
         if (Number.isFinite(n.pos)) doc.pos = n.pos;
         if (n.tag) doc.tag = n.tag;
+        if (n.view && bench()) doc.view = n.view; // where it was written, which need not be what is on screen when it goes up
         return doc;
     };
     // one write at a time per note, as the database asks: each waits for the one before it, however that ended
@@ -271,20 +341,157 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
         tail.then(() => S.writes.get(id) === tail && S.writes.delete(id));
         return run;
     };
-    const send = (n) => {
-        if (!S.cloud) return;
-        const put = () => {
-            if (!S.notes.some((x) => x.id === n.id)) return; // deleted before its turn: not written back
-            return S.cloud
-                .doc(n.id)
-                .set(fields(n))
-                .then(() => ((n.cloud = 1), save()));
-        };
-        write(n.id, put).catch(() => toast('没存进报告，先留在这台设备上'));
+    // Sends a note's words and says what became of them: 'saved'; 'reopened' (it had been dealt with, and is open again);
+    // 'waiting' (nobody there: it goes up by itself later); 'deleted', 'changed', 'gone' (it is no longer what it was when
+    // the reader began: their words are kept beside it, nothing is written over); 'refused'; 'dropped' (taken away meanwhile).
+    // `bases`: wordings of it that may be there by now, so that an answer that got lost is not taken for somebody else's. The
+    // first is the one that was there when the reader began; it stays, however many come after. `own`: the mark of every one
+    const few = (list) => ((list = [...new Set(list)]), list.length > 9 ? [list[0], ...list.slice(-8)] : list);
+    const mark = (text) => {
+        let [a, b] = [0xdeadbeef, 0x41c6ce57];
+        for (let i = 0; i < text.length; i++) (a = Math.imul(a ^ text.charCodeAt(i), 2654435761)), (b = Math.imul(b ^ text.charCodeAt(i), 1597334677));
+        return (a >>> 0).toString(36) + (b >>> 0).toString(36);
     };
+    const send = (n) => {
+        if (!S.cloud) return Promise.resolve('waiting');
+        const want = n.note;
+        return write(n.id, async () => {
+            const cur = S.notes.find((x) => x.id === n.id);
+            if (!cur) return 'dropped'; // deleted before its turn: not written back
+            // the writing before this one was turned away, and took these words along into the draft
+            if (!up(cur) && cur.note !== want && S.went.has(n.id)) return S.went.get(n.id);
+            const text = cur.note;
+            const doc = fields(cur);
+            const base = cur.bases || [];
+            cur.bases = few([...base, text]);
+            if (bench()) cur.own = [...new Set([...(cur.own || []), mark(text)])].slice(-400);
+            save();
+            const put = (from) => S.cloud.doc(n.id).set(doc, ...(bench() ? [{ base: from }] : []));
+            const got = await put(base).catch((err) => {
+                // what is there is an earlier wording from here, whose answer never came back
+                if (!err || err.gone !== 'changed' || typeof err.now !== 'string' || !(cur.own || []).includes(mark(err.now))) throw err;
+                return put([err.now]);
+            });
+            if (got && got.less) S.less.set(n.id, got.less);
+            const now = S.notes.find((x) => x.id === n.id);
+            if (now) {
+                now.cloud = 1;
+                delete now.own, delete now.stray;
+                if (now.note === text) (S.over.set(n.id, now.ed), delete now.wait, delete now.bases);
+                else (now.wait = 1), (now.bases = [text]);
+                save();
+                paint();
+                redraw();
+            }
+            return got && got.was === 'done' ? 'reopened' : 'saved';
+        }).catch((err) => {
+            const cur = S.notes.find((x) => x.id === n.id) || n;
+            if (err && err.gone) return astray(cur, err);
+            if (err && err.final) return astray(cur, { gone: 'refused', why: err.message, now: cur.cloud && (cur.bases || [])[0] });
+            retry(err && LASTING.test(err.code) ? 3e5 : 0);
+            return 'waiting';
+        });
+    };
+    // These words may not go where they were meant to: they stay as a draft, and the note is again what it is there. Not
+    // before the draft is really kept: with no room for it, the note keeps them (`stray`), says so, and it is tried again.
+    const astray = (n, { gone, now, why }) => {
+        const text = n.note; // the last ones, when more were written while these were on their way
+        // the very words that were taken away elsewhere: the reader has already done away with them
+        const same = gone === 'deleted' && now === text;
+        const at = { ...n, ...n.extra };
+        const words = { text, at: Date.now(), imgs: n.imgs, t: spotOf(at) };
+        n.stray = { gone, now, why };
+        S.went.set(n.id, gone);
+        const end = (ok) => {
+            const cur = S.notes.find((x) => x.id === n.id) || n;
+            if (cur.note !== text && up(cur)) return astray(cur, { gone, now, why });
+            Object.assign(S, { now, why, adrift: !ok });
+            if (ok) letGo(cur, { gone, now });
+            else (cur.stray = { gone, now, why }), save(), paint(), redraw(), retry();
+            return same ? 'dropped' : gone;
+        };
+        if (same) return end(true);
+        const put = gone === 'refused' && !n.cloud ? putDraft(sig(at), words) : putDraft('edit|' + n.id, { ...words, id: n.id, base: now === undefined ? n.bases : [now], gone, now });
+        return put.then ? put.then(end) : end(put);
+    };
+    // its words are somewhere else now, or not wanted: the note is what it is there, or no longer here
+    const letGo = (n, { gone, now }) => {
+        const stays = n.cloud && (gone === 'changed' || gone === 'refused') && now !== undefined;
+        S.over.set(n.id, n.ed);
+        if (stays) (n.note = now), delete n.wait, delete n.bases, delete n.own, delete n.stray;
+        else S.notes = S.notes.filter((x) => x.id !== n.id), S.marks.delete(n.id), bury(n.id);
+        save();
+        paint();
+        redraw();
+    };
+    const WHAT = {
+        deleted: '这条在别的页面删掉了，你写的字还没有存',
+        changed: '这条在别的页面改过了，你写的字还没有存',
+        gone: '这条已经不在报告里了（处理完清掉了，或者在别处删了），你写的字还没有存',
+        refused: '没存上'
+    };
+    // send(), waited for only so long; what comes of it after that is said when it does
+    const sent = (n) => {
+        let late = false;
+        const done = send(n).then((r) => (late && WHAT[r] && toast(tale(r)), r));
+        return Promise.race([done, new Promise((ok) => setTimeout(() => ((late = true), ok('waiting')), 1e4))]);
+    };
+    const why = (r, said = S.why) => (r === 'refused' && said ? `没存上：${said}` : WHAT[r]);
+    // the same, with where the words are now
+    const tale = (r) => `${why(r)}。${!S.adrift ? `点「${cfg.list}」接着写` : S.unkept ? '这个浏览器也存不下，先别关这一页' : `字还在「${cfg.list}」里那一条上`}`;
+    const lessSaid = (n) => (n ? `。有 ${n} 张图没能带过来，要重新附` : '');
+    // What could not go up is tried again until it is through, one after another; the first that finds nobody there ends the round
+    let again;
+    const retry = (ms) => {
+        clearTimeout(again);
+        S.tries = (S.tries || 0) + 1;
+        again = setTimeout(flush, ms || (bench() ? 3e3 : Math.min(3e5, 1e4 * 2 ** Math.min(S.tries, 5))));
+    };
+    const flush = async () => {
+        if (S.flushing || !S.cloud) return;
+        S.flushing = true;
+        const did = {};
+        const had = new Set(S.notes.filter((n) => n.stray).map((n) => n.id)); // told of already
+        let less = 0;
+        try {
+            for (const id of Object.keys(listed('del'))) if (!S.writes.has(id)) await takeAway(id);
+            for (const { id } of S.notes.filter(up)) {
+                const n = S.notes.find((x) => x.id === id); // as it is by now
+                if (!n || !up(n) || S.writes.has(id)) continue;
+                // nothing new is asked of the workbench for this one: only whether there is room for its draft by now
+                const r = n.stray ? await astray(n, n.stray) : await send(n);
+                if (r === 'waiting') break;
+                if (n.stray && S.adrift && had.has(n.id)) continue;
+                less += S.less.get(n.id) || 0;
+                did[r] = (did[r] || 0) + 1;
+            }
+        } finally {
+            S.flushing = false;
+        }
+        const well = (did.saved || 0) + (did.reopened || 0);
+        const bad = Object.keys(did).find((r) => WHAT[r]);
+        if (bad) toast(tale(bad));
+        else if (well) (S.tries = 0), toast(`刚才没存进的 ${well} 条，已经存进${HOME()}了${did.reopened ? `。其中 ${did.reopened} 条刚被处理过，会重新处理` : ''}${lessSaid(less)}`);
+        if (S.notes.some((n) => up(n) && !S.writes.has(n.id))) retry();
+    };
+    // Taken away here is taken away there, if not now then later. One that says something else by then stays, and is told of
+    const takeAway = (id) =>
+        write(id, () => S.cloud.doc(id).delete(...(bench() ? [{ base: listed('del')[id] || [] }] : []))).then(
+            () => relist('del', {}, [id]),
+            (err) => {
+                if (!(err && (err.gone || err.final || LASTING.test(err.code)))) return retry();
+                relist('del', {}, [id]);
+                relist('gone', {}, [id]);
+                if (S.last) S.last();
+                toast(err.gone === 'changed' ? '有一条没有删：它在别的页面改过了' : '有一条没删掉，还在清单里');
+            }
+        );
     // a deleted note takes its pictures with it: nothing else points at them
     const unsend = (n) => {
-        if (S.cloud) write(n.id, () => S.cloud.doc(n.id).delete()).catch(() => {});
+        bury(n.id);
+        dropDraft('edit|' + n.id);
+        if (S.cloud !== null || bench()) relist('del', { [n.id]: few([...(n.bases || []), n.note]) });
+        if (S.cloud) takeAway(n.id);
         if (S.assets) for (const id of n.imgs || []) S.assets.delete(id).catch(() => {});
     };
     // A move goes up as the new `pos` of each note it moved, by update: the rest of the note stays as another device
@@ -298,12 +505,12 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
             const n = S.notes.find((x) => x.id === id);
             if (!db || !n || S.held.get(id) > 1) return;
             const ref = db.doc(id);
-            const put = () => (n.cloud ? ref.update({ pos: n.pos }) : ref.set(fields(n)));
+            if (up(n)) return; // its words are still to go up, and its place goes with them
+            const put = () => ref.update({ pos: n.pos });
             const pause = () => new Promise((ok) => setTimeout(ok, 300 + Math.random() * 500));
             await put().catch((err) => (LASTING.test(err && err.code) ? Promise.reject(err) : pause().then(put)));
-            if (!n.cloud) ((n.cloud = 1), save());
         }).then(
-            () => settle(id),
+            () => (settle(id), flush()),
             () => settle(id, true)
         );
     // A move that did not get into the database is undone: the note goes back where it was before this run of moves
@@ -316,14 +523,14 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
         S.from.delete(id);
         const n = failed && S.notes.find((x) => x.id === id);
         if (!n) return;
-        if (!n.cloud) return toast('没存进报告，先留在这台设备上');
+        if (!n.cloud) return toast(NOT_KEPT());
         if (Number.isFinite(was)) n.pos = was;
         else delete n.pos;
         S.notes.sort(order);
         save();
         paint();
         redraw();
-        toast('顺序没存进报告，换回了原来的位置');
+        toast(`顺序没存进${bench() ? '工作台' : '报告'}，换回了原来的位置`);
     };
     const use = (name) => Promise.resolve(attempt(() => window.claude.use(name), null)).catch(() => null);
     const connect = async () => {
@@ -336,34 +543,44 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
         const col = db && attempt(() => db.collection(CLOUD), null);
         S.linked((S.cloud = col || null));
         if (!col) return;
-        let settled = false;
-        col.onSnapshot(
-            (snap) => {
-                const remote = snap.docs
-                    .map((d) => ({ ...d.data(), id: d.id, cloud: 1 }))
-                    .filter((n) => kept(n) && (!n.source || n.source === cfg.source));
-                const there = new Set(remote.map((n) => n.id));
-                // until the database has answered for itself, nothing here is taken as cleared
-                const definitive = !snap.metadata.fromCache;
-                const mine = S.notes.filter((n) => !there.has(n.id) && !(definitive && n.cloud));
-                if (definitive && !settled) {
-                    settled = true;
-                    for (const n of mine) send(n);
-                }
-                // a note moved here keeps the place it was given until that is written
-                const held = new Map(S.notes.filter((n) => S.held.has(n.id)).map((n) => [n.id, n.pos]));
-                S.notes = remote
-                    .map((n) => tidy(held.has(n.id) ? { ...n, pos: held.get(n.id) } : n))
-                    .concat(mine)
-                    .sort(order);
-                for (const id of [...S.marks.keys()]) if (!S.notes.some((n) => n.id === id)) S.marks.delete(id);
-                save();
-                paint();
-                redraw();
-                wanted();
-            },
-            () => {} // a lost connection keeps what is here; the cache still holds it
-        );
+        const heard = (snap) => {
+            const remote = snap.docs
+                .map((d) => ({ ...d.data(), id: d.id, cloud: 1 }))
+                .filter((n) => kept(n) && (!n.source || n.source === cfg.source));
+            const there = new Set(remote.map((n) => n.id));
+            // until the database has answered for itself, nothing here is taken as cleared
+            const definitive = !snap.metadata.fromCache;
+            S.last = () => heard(snap);
+            // back again, and not by a copy of ours: somebody took it back elsewhere
+            const del = listed('del');
+            const again = [...buried()].filter((id) => there.has(id) && !del[id] && !S.writes.has(id));
+            if (again.length) relist('gone', {}, again);
+            const gone = buried();
+            const mine = S.notes.filter((n) => !there.has(n.id) && !(definitive && n.cloud && !n.wait));
+            // changed here and not there yet: the reader's words stay on screen until it is known what became of them
+            const mid = new Map(S.notes.filter((n) => n.wait && there.has(n.id)).map((n) => [n.id, n]));
+            const words = (n) => {
+                const w = mid.get(n.id);
+                return !w || w.note === n.note ? n : { ...n, note: w.note, wait: 1, bases: w.bases, own: w.own, stray: w.stray, ed: w.ed };
+            };
+            // a note moved here keeps the place it was given until that is written
+            const held = new Map(S.notes.filter((n) => S.held.has(n.id)).map((n) => [n.id, n.pos]));
+            S.notes = remote
+                .filter((n) => !gone.has(n.id))
+                .map((n) => tidy(words(held.has(n.id) ? { ...n, pos: held.get(n.id) } : n)))
+                .concat(mine)
+                .sort(order);
+            for (const id of [...S.marks.keys()]) if (!S.notes.some((n) => n.id === id)) S.marks.delete(id);
+            save();
+            // a report on the web has nobody to say why one is no longer there: words changed here do not bring it back
+            if (definitive && !bench()) for (const n of mine) if (n.cloud) astray(n, { gone: 'gone' });
+            paint();
+            redraw();
+            wanted();
+            if (definitive) flush();
+        };
+        // a lost connection keeps what is here; the cache still holds it
+        col.onSnapshot(heard, () => {});
     };
     // the copied list: a two-line header (the page, then how to answer: grouped by feature or module, not note by note,
     // so each round's reply gathers a subject in the same place), then per note its number, [place]「quote」, the note
@@ -380,7 +597,8 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
                     : (n.loc || p ? `[${[p, n.loc, n.tag].filter(Boolean).join(' · ')}]` : '') +
                       (n.quote ? `「${clip(n.quote, 100)}」` : '');
             const imgs = n.imgs && n.imgs.length ? `\n附图 ${n.imgs.length} 张（报告里的资源 id）：${n.imgs.join(' ')}` : '';
-            return `${i + 1}. ${at || '[页面]'}${n.note ? '\n' + n.note : ''}${imgs}`;
+            const stamp = (window.__annotate.stamp && window.__annotate.stamp(n)) || '';
+            return `${i + 1}. ${stamp ? at.replace(/^(\[[^\]]*\])?/, (x) => (x || '[页面]') + stamp) : at || '[页面]'}${n.note ? '\n' + n.note : ''}${imgs}`;
         });
         const title = reportTitle() || '无标题';
         const head = `批注｜${title}${cfg.source ? `（${cfg.source}）` : ''}\n${REPLY}`;
@@ -389,7 +607,7 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
     window.__annotate = {
         notes: () => S.notes.map((n) => ({ ...n })),
         exportText,
-        clear: () => (S.notes.forEach((n) => unsend(n)), (S.notes = []), S.marks.clear(), save(), paint()),
+        clear: () => (bury(...S.notes.map((n) => n.id)), S.notes.forEach((n) => unsend(n)), (S.notes = []), S.marks.clear(), save(), paint()),
         // For a page that draws its views by script (the workbench): write a note on `el` from the page's own button,
         // with a ready verdict (tag); redraw the marks after a view changed; go to a note. `find` is the page's own:
         // called with a note whose place is not on screen, it may open that view and return true. `here`, also the page's:
@@ -398,13 +616,49 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
         // a tap in annotate mode, it may take it over (ask which of several things is meant) and return true. `extra`: given
         // that place, it may put something of its own in the note box, { el, read }; what read() gives goes into the note.
         note: (el, tag) => openComposer(el ? { ...target(el, summary(el)), tag } : { kind: 'n' }),
+        // `stamp`: words of the page's own after a note's place in the copied list. `changed`: called when notes changed.
+        // `put`: a note without the box, for a button that says it all; `remove`: one note, by its id.
+        stamp: null,
+        changed: null,
+        put: (el, tag, more) => add({ ...target(el, ''), tag, extra: { read: () => ({ ...window.__annotate.extra?.(target(el, ''))?.read(), ...more }) } }, '', []),
+        remove: (id) => {
+            const n = S.notes.find((x) => x.id === id);
+            if (n) unsend(n), (S.notes = S.notes.filter((x) => x !== n)), S.marks.delete(id), save(), paint();
+        },
         about: null,
         pick: null,
+        under: null, // the page's own: how far down the window its bars reach, over which no frame is drawn
         extra: null,
         repaint: () => root && paint(),
+        // the page's words were changed in place: every note is looked up again, and the box being written in goes with
+        // its element, or keeps the words it quoted when that is gone
+        moved: () => {
+            if (!root) return;
+            S.marks.clear();
+            if (S.t && S.t.el && S.t.el.isConnected) S.t.path = pathOf(S.t.el);
+            else if (S.t && S.t.el) (S.t.el = null), (S.t.range = null), (ring.hidden = !(hovered = null));
+            paint();
+            if (S.panel && S.panel.matches('.ann-drawer')) redraw();
+        },
+        on: () => (S.t && S.t.el) || null, // the element being written about
+        // what the host told has changed: read only or not, and what was typed before
+        hosted: () => {
+            if (!root) return;
+            if (host) takeWaiting(), stillMine(), paint(), redraw(), flush();
+            const hint = writing() && S.panel.querySelector('.ann-hint');
+            if (hint && hint.textContent !== LOST) warn(hint, barred(clean(S.ta.value)));
+            for (const el of [pill, root.querySelector('.ann-free')]) el.hidden = !!(host && host.readonly);
+            showList();
+        },
+        kept: (ok) => ((S.unkept = !ok), draftKept(ok)),
         jump: (id) => S.notes.some((n) => n.id === id) && jump(S.notes.find((n) => n.id === id)),
         find: null,
-        here: null
+        here: null,
+        // `view`: the page's own address of what is on screen, kept with what is written there. `today`: the number a thing
+        // has now, given the one it had. `flush`: what is not kept yet is tried at once
+        view: null,
+        today: null,
+        flush: () => S.key && flush()
     };
 
     const make = (html) => {
@@ -461,7 +715,9 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
         const left = Math.max(r.left - 4, 2);
         const right = Math.min(r.right + 4, document.documentElement.clientWidth - 2);
         place(box, left - o.left, r.top - o.top - 4);
-        Object.assign(box.style, { width: `${Math.max(right - left, 8)}px`, height: `${r.height + 8}px` });
+        // a bar of the page's own that stays on top (window.__annotate.under) is not drawn over
+        const cut = ((window.__annotate.under && window.__annotate.under(el)) || 0) - (r.top - 4);
+        Object.assign(box.style, { width: `${Math.max(right - left, 8)}px`, height: `${r.height + 8}px`, clipPath: cut > 0 ? `inset(${cut}px 0 0)` : '' });
     };
 
     const isBlock = (e) => e.matches(BLOCK) || CARD.test(e.getAttribute('class') || '');
@@ -564,14 +820,34 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
         range.setEnd(map.nodes[end], map.offs[end] + 1);
         return range;
     };
+    // does `el` still say what the note quoted? Hidden text (a closed fold) may or may not be in the quote
+    const flat = (t) => String(t || '').replace(/…$/, '').replace(/\s/g, '');
+    const says = (el, n) => {
+        const q = flat(n.quote);
+        if (!q || q === `<${el.localName}>`) return true;
+        const img = el.localName === 'img' ? el : el.localName === 'figure' && el.querySelector('img');
+        return [img && img.alt, el.textContent, el.innerText].some((t) => flat(t).startsWith(q));
+    };
+    // the element a note is on, by its place and its words; moved, the nearest one of its kind with the same words
+    const sameWords = (n) => {
+        const at = attempt(() => document.querySelector(n.path), null);
+        if (at && !inUI(at) && says(at, n)) return at;
+        if (!flat(n.quote) || /^<.*>$/.test(n.quote)) return null;
+        const kind = (at && at.localName) || (/([a-z][a-z0-9]*):nth-child\(\d+\)$/.exec(n.path || '') || [])[1];
+        if (!kind) return null;
+        const y = at ? at.getBoundingClientRect().top : 0;
+        const far = (e) => Math.abs(e.getBoundingClientRect().top - y);
+        return [...document.querySelectorAll(kind)].filter((e) => !inUI(e) && says(e, n)).sort((a, b) => far(a) - far(b))[0] || null;
+    };
     const markOf = (n) => {
         let m = S.marks.get(n.id);
         if (m && m.el.isConnected && (!m.range || m.range.startContainer.isConnected)) return m;
         // written on another of the report's pages, or in another view of a page drawn by script
         if (!ours(n) || (window.__annotate.here && !window.__annotate.here(n))) return { el: null, range: null };
-        const el = n.kind !== 'n' && attempt(() => document.querySelector(n.path), null);
+        let el = n.kind !== 'n' && (host && n.kind === 'e' ? sameWords(n) : attempt(() => document.querySelector(n.path), null));
         const range =
             n.kind === 't' && ((el && findText(el, n.quote, n.off || 0)) || findText(document.body, n.quote, 0));
+        if (host && n.kind === 't') el = range && blockOf(range.startContainer); // the words are gone: not on others in their place
         m = { el: el || (range && blockOf(range.startContainer)), range: range || null };
         if (m.el) S.marks.set(n.id, m);
         return m;
@@ -592,8 +868,12 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
         for (const el of S.marked) el.setAttribute('data-ann-mark', '');
         if (HL) CSS.highlights.set('ann', new Highlight(...ranges));
         badge.textContent = S.notes.length;
-        list.hidden = copier.hidden = !S.notes.length;
+        badge.hidden = !S.notes.length;
+        copier.hidden = !S.notes.length;
+        showList();
         renderPins();
+        const now = JSON.stringify(S.notes);
+        if (now !== S.told) (S.told = now), window.__annotate.changed && window.__annotate.changed();
     };
     // A pin at the corner of each noted element (and of each noted text without highlights); a note in a closed fold
     // pins the fold's summary line instead, its number beside the others there, until the fold opens.
@@ -727,7 +1007,7 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
         const node = m.range && m.range.startContainer;
         const el = (node && (node.nodeType === 1 ? node : node.parentElement)) || m.el;
         if (!el && window.__annotate.find && window.__annotate.find(n)) return closePanel();
-        if (!el) return toast('页面上找不到这一处了');
+        if (!el) return toast(host ? '原文已经改了，这一处不在了。当时引的字还在清单里' : '页面上找不到这一处了');
         leaveFrom(reading(), el);
         closePanel();
         // in a fold the reader has not opened, the fold opens first: while it is closed there is nothing to go to
@@ -741,7 +1021,7 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
     // JPEG no longer than 2000px on a side. They go up when the note is saved; a list shows them by their asset id.
     const PIC_TYPE = /^image\/(png|jpeg|gif|webp)$/;
     const PIC_MAX = 6;
-    const PIC_ERR = { too_large: '图片太大了', unsupported_type: '这种图片传不了', quota_or_state: '报告的存储满了' };
+    const PIC_ERR = { too_large: '图片太大了', unsupported_type: '这种图片传不了', quota_or_state: '存图片的地方满了' };
     const shrink = async (file) => {
         if (PIC_TYPE.test(file.type) && file.size <= 2e6) return file;
         const bmp = await createImageBitmap(file);
@@ -900,6 +1180,7 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
     };
 
     const openComposer = (t) => {
+        if (host && host.readonly) return toast('这一期只能看。要说的写在最新一期');
         // a composer with words in it is not swept away by the next one: ask first, then open this one
         if (writing()) return ask(() => openComposer(t));
         closePanel();
@@ -907,25 +1188,31 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
         const panel = make(COMPOSER);
         const parts = '.ann-loc .ann-quote textarea .ann-imgs .ann-hint input .ann-pic .ann-primary';
         const [loc, quote, ta, imgs, hint, input, pic, store] = $(panel, parts);
-        loc.textContent = t.kind === 'n' ? '留言' : [t.loc || '批注', t.tag].filter(Boolean).join(' · ');
+        loc.textContent = t.kind === 'n' ? '留言' : [shown(t.loc) || '批注', t.tag].filter(Boolean).join(' · ');
         Object.assign(quote, { textContent: t.quote || '', hidden: !t.quote });
-        t.extra = window.__annotate.extra && window.__annotate.extra(t);
+        // taken up again from the list, away from its place: what this view would ask about is about something else
+        t.extra = window.__annotate.extra && (!t.dk || t.thing || t.el) ? window.__annotate.extra(t) : null;
         if (t.extra) quote.after(t.extra.el);
-        if (S.volatile) hint.textContent = '这里存不住，刷新就会丢，写完记得在「清单」里复制';
-        const old = drafts()[sig(t)];
-        if (old && old.text) (ta.value = old.text), (hint.textContent = '上次没存的草稿，接着写');
+        if (S.volatile && !host) hint.textContent = '这里存不住，刷新就会丢，写完记得在「清单」里复制';
+        const key = t.dk || draftAt(t);
+        const old = drafts()[key];
+        Object.assign(S, { dk: key, da: old && old.at });
+        if (full(old)) (ta.value = old.text), (hint.textContent = ['上次没存的草稿，接着写', t.dk && !t.el && whereNow(t)].filter(Boolean).join('。')), warn(hint, barred(clean(ta.value)));
         // the timer is the page's, not this box's: saving or dropping cancels it, so a note saved at once leaves no draft
+        const jot = () => soonDraft(() => keepDraft(t, clean(ta.value) ? ta.value : ''));
         ta.addEventListener('input', () => {
-            clearTimeout(S.draftT);
-            S.draftT = setTimeout(() => keepDraft(t, clean(ta.value) ? ta.value : ''), 250);
+            jot();
+            const why = barred(clean(ta.value));
+            if (why || hint.textContent !== LOST) warn(hint, why);
         });
-        // the pictures picked so far: a preview each, until the note is saved and they have asset ids
-        const pics = [];
-        const unpick = (p) => (URL.revokeObjectURL(p.url), pics.splice(pics.indexOf(p), 1), showPics());
+        // the pictures picked so far: a preview each, until the note is saved and they have asset ids. A draft has those that are up
+        const pics = ((old && old.imgs) || []).map((id) => ({ id, url: '/_blob/' + id }));
+        const unpick = (p) => (URL.revokeObjectURL(p.url), pics.splice(pics.indexOf(p), 1), showPics(), p.id && jot());
         const showPics = () => {
             imgs.replaceChildren(...pics.map((p) => thumb(p.url, () => unpick(p))));
             imgs.hidden = !pics.length;
         };
+        showPics();
         const take = async (files) => {
             for (const f of [...files].filter((f) => /^image\//.test(f.type))) {
                 if (pics.length >= PIC_MAX) {
@@ -955,12 +1242,14 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
         store.onclick = async () => {
             const note = clean(ta.value);
             if (!note && !pics.length && !t.tag) return (hint.textContent = '先写点什么');
+            if (barred(note)) return warn(hint, barred(note)), ta.focus({ preventScroll: true });
             if (store.disabled) return;
             store.disabled = true;
+            hint.classList.remove('ann-lost');
             if (pics.length) hint.textContent = '正在上传图片…';
             try {
                 for (const p of pics) p.id = p.id || (await S.assets.upload(p.blob, { type: p.blob.type })).id;
-                add(t, note, pics.map((p) => p.id));
+                if ((await add(t, note, pics.map((p) => p.id))) === false) (store.disabled = false), warn(hint, NOWHERE());
             } catch (err) {
                 store.disabled = false;
                 hint.textContent = (err && PIC_ERR[err.code]) || '图片没传上去，再存一次试试';
@@ -975,29 +1264,56 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
         ring.hidden = !(hovered = t.el || null);
         ta.focus({ preventScroll: true });
     };
-    const add = (t, note, imgs) => {
+    const NOWHERE = () => S.why ? `没存上：${S.why}。字还在框里，先别关` : `没存上：连不上${HOME()}，这个浏览器也存不下。字还在框里，先别关，过一会再点一次`;
+    const NOWHERE_ELSE = () => `还没存进${HOME()}，这个浏览器也存不下，先别关这一页`;
+    // false when it is kept nowhere: the box stays
+    const add = async (t, note, imgs) => {
+        S.why = '';
         const now = Date.now();
-        const [id, at] = [now.toString(36) + Math.random().toString(36).slice(2, 6), new Date(now).toISOString()];
+        const [id, at] = [t.nid || now.toString(36) + Math.random().toString(36).slice(2, 6), new Date(now).toISOString()];
         // last in the list, whatever order the others were put in
         const pos = Math.max(now, ...S.notes.map((x) => rank(x) + 1));
         const n = { id, at, pos, kind: t.kind, loc: t.loc || '', quote: t.quote || '', note: note || t.tag || '' };
+        if (t.said) n.bases = t.said;
         if (t.tag) n.tag = t.tag;
         if (t.extra) n.extra = t.extra.read();
-        if (cfg.page) Object.assign(n, { page: cfg.page, pname: cfg.pname || cfg.page });
+        else if (t.thing) n.extra = { thing: t.thing, was: t.was };
+        const view = t.view || (window.__annotate.view && window.__annotate.view());
+        if (view) n.view = view;
+        if (t.on) n.extra = { ...n.extra, on: t.on }; // begun on an earlier edition: that is where its words are
+        const page = t.dk ? t.page || '' : cfg.page;
+        if (page) Object.assign(n, { page, pname: (t.dk && t.pname) || (page === cfg.page && cfg.pname) || page });
         if (imgs && imgs.length) n.imgs = imgs;
         if (t.kind !== 'n') Object.assign(n, { path: t.path, off: t.off });
         if (t.el) S.marks.set(id, { el: t.el, range: t.range || null });
         S.notes.push(n);
         save();
-        send(n);
-        clearTimeout(S.draftT);
-        keepDraft(t, '');
+        if (host) await S.put;
+        // this browser has no room for it: it has to be there before the box may go
+        let there = null;
+        if (S.unkept && (S.cloud || bench())) {
+            there = await sent(n);
+            if (there === 'waiting' || there === 'refused') {
+                Object.assign(t, { nid: id, said: n.bases });
+                S.notes = S.notes.filter((x) => x.id !== id);
+                paint();
+                return false;
+            }
+        }
+        noDraft(); // the words are in the note now
+        keepDraft(t, '', []);
         closePanel();
         if (t.range) getSelection().removeAllRanges();
         paint();
         flash(S.marks.get(id));
-        toast(S.volatile ? '记下了，但这里存不住，刷新前记得复制' : cfg.saved);
         if (cfg.once) setPicking(false);
+        const less = () => lessSaid((t.lost || 0) + (S.less.get(id) || 0));
+        const say = () => toast((S.volatile ? '记下了，但这里存不住，刷新前记得复制' : cfg.saved) + less());
+        if (S.cloud === null && !bench()) return say();
+        // said to be kept once it is, and not before
+        const tell = (r) => (r === 'saved' ? say() : r === 'waiting' ? (toast((S.unkept ? NOWHERE_ELSE() : NOT_KEPT()) + less()), redraw()) : WHAT[r] && toast(tale(r)));
+        if (there) tell(there);
+        else soonest(S.ready, 3e3).then(() => (S.cloud || bench() ? sent(n) : 'saved')).then(tell);
     };
 
     // Every panel opens in the same fixed place, never by what is being noted: what it covers scrolls back into view
@@ -1025,7 +1341,7 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
         if (p.matches('.ann-top')) {
             p.style.bottom = '';
             p.style.top = `calc(${Math.max(0, above)}px + max(8px, env(safe-area-inset-top)))`;
-            p.style.maxHeight = `${Math.round(Math.min(seen - 16, layout * 0.44))}px`;
+            p.style.maxHeight = `${Math.round(Math.min(seen - 16, Math.max(layout * 0.44, 372)))}px`;
         } else {
             p.style.bottom = `${Math.max(0, layout - seen - above)}px`;
             p.style.maxHeight = `${Math.round(Math.min(seen * 0.92, layout * 0.8))}px`;
@@ -1033,18 +1349,143 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
     };
     const typed = () => S.ta && (clean(S.ta.value) || (S.pics && S.pics.length));
     // Drafts: what is typed in the composer (a note or 留言) is kept in this browser as it is typed, under the place it
-    // notes, and comes back when that place is opened again; closing with words in the box asks first. Pictures are
-    // not kept in a draft.
-    const sig = (t) => [t.kind, t.loc || '', t.path || '', (t.quote || '').slice(0, 80), t.tag || ''].join('|');
-    const drafts = () => attempt(() => JSON.parse(localStorage.getItem(S.key + ':drafts') || '{}') || {}, {});
-    const keepDraft = (t, text) =>
+    // notes, and comes back when that place is opened again; closing with words in the box asks first. Of the
+    // pictures those that are up already are kept with it, by their asset ids.
+    // Something with a number of its own (a thing on the workbench) goes by that: its name, and the words quoted from it, change.
+    const sig = (t) =>
+        (t.thing ? [t.kind, '@' + t.thing, t.kind === 't' ? (t.quote || '').slice(0, 80) : '', t.tag || ''] : [t.kind, t.loc || '', t.path || '', (t.quote || '').slice(0, 80), t.tag || '']).join('|');
+    // what a draft is on; one from before that was written down has it in its key
+    const placed = ([key, d]) => {
+        let t = d.t;
+        if (!t) {
+            const [kind, loc, ...rest] = key.split('|');
+            t = { kind, loc, path: rest[0], quote: rest.slice(1, -1).join('|'), tag: rest.length > 1 ? rest[rest.length - 1] : '' };
+        }
+        const thing = t.thing || (/^总览\/([\w.-]+)/.exec(t.loc || '') || [])[1];
+        if (!thing) return t;
+        // two that became one, or one with another number: it goes where that is today
+        const now = (window.__annotate.today && window.__annotate.today(thing)) || thing;
+        const moved = (v) => (v && now !== thing ? v.replace(thing, now) : v);
+        return { ...t, thing: now, loc: moved(t.loc), path: moved(t.path) };
+    };
+    const drafts = () => (host ? { ...host.drafts } : stored(S.key + ':drafts', {}));
+    // Kept, or an error; where the page around this one keeps them, a promise of whether they are. `quiet`: the caller says it
+    const putDrafts = (d, quiet) => {
+        let put;
+        if (host) put = host.keep((host.drafts = d), quiet);
+        else localStorage.setItem(S.key + ':drafts', JSON.stringify(d));
+        if (root) showList();
+        return put;
+    };
+    const full = (d) => !!(d && (d.text || (d.imgs && d.imgs.length)));
+    const isPlace = ([key, d]) => /^[ten]\|/.test(key) && full(d);
+    const newest = (d) => Object.entries(d).sort((a, b) => b[1].at - a[1].at);
+    const draftAt = (t) => (newest(drafts()).find((e) => isPlace(e) && (e[0] === sig(t) || sig(placed(e)) === sig(t))) || [sig(t)])[0];
+    const spotOf = (t) => ({ kind: t.kind, loc: t.loc, path: t.path, off: t.off, quote: t.quote, tag: t.tag, page: t.dk || t.id ? t.page : cfg.page, pname: t.dk || t.id ? t.pname : cfg.pname, on: t.on || (host && host.on) || undefined, thing: t.thing, was: t.was, view: t.view || (!t.dk && !t.id && window.__annotate.view ? window.__annotate.view() : undefined) });
+    // Put down beside what is there, never over it. True, or a promise of true, when it is really kept: nothing may be taken
+    // from where the words were before that
+    const putDraft = (key, entry) =>
         attempt(() => {
             const d = drafts();
-            if (text) d[sig(t)] = { text, at: Date.now() };
-            else delete d[sig(t)];
-            for (const k of Object.keys(d).sort((a, b) => d[b].at - d[a].at).slice(20)) delete d[k];
-            localStorage.setItem(S.key + ':drafts', JSON.stringify(d));
+            const twin = Object.keys(d).find((k) => (k === key || k.startsWith(key + '~')) && d[k] && d[k].text === entry.text);
+            let at = twin || key;
+            for (let i = Date.now(); !twin && d[at]; i++) at = `${key}~${i.toString(36)}`;
+            const put = putDrafts({ ...d, [at]: { ...entry, imgs: entry.imgs || (twin && d[at].imgs) || undefined } }, true);
+            if (!host) return true;
+            return soonest(put, 2e4).then((ok) => {
+                if (ok) return true;
+                const now = drafts(); // it is not there, so it may not look as if it were
+                if (twin) now[at] = d[at];
+                else delete now[at];
+                putDrafts(now, true);
+                return false;
+            });
+        }, false);
+    const dropDraft = (key) =>
+        attempt(() => {
+            const d = drafts();
+            if (key in d) delete d[key], putDrafts(d);
         });
+    // the timer is the page's, not a box's: closing the box, or leaving the page, writes down what is still due
+    const soonDraft = (fn) => {
+        clearTimeout(S.draftT);
+        S.due = fn;
+        S.draftT = setTimeout(dueDraft, 250);
+    };
+    const noDraft = () => (clearTimeout(S.draftT), (S.due = null));
+    const dueDraft = () => {
+        const fn = S.due;
+        noDraft();
+        if (fn) fn();
+    };
+    // another tab saved, dropped or went on with the draft this box had: what stands in this box is put down again, as its own
+    const stillMine = () => {
+        const ta = editing() && S.panel.querySelector('.ann-item .ann-ta');
+        if (ta) return ta.again && ta.again();
+        if (writing() && S.da && (drafts()[S.dk] || {}).at !== S.da) keepDraft(S.t, clean(S.ta.value) ? S.ta.value : '');
+    };
+    const soonest = (work, ms) => Promise.race([work, new Promise((ok) => setTimeout(ok, ms))]);
+    // Typed words the browser would not take: said by the box, where the eye is. The cursor and the text stay where they are.
+    // Why this may not be saved now: longer than the place it goes to takes, or that place is shut. '' when it may
+    const barred = (note) => {
+        const more = note.length - (window.__annotateMax || Infinity);
+        return more > 0 ? `太长了，多出 ${more} 字，存不了。删短，或者分成两条写` : (host ? host.shut : window.__annotateShut) || '';
+    };
+    // said in the line of the box that is being written in; taken away again when it no longer holds
+    const warn = (hint, text) => {
+        if (!text && !hint.classList.contains('ann-lost')) return;
+        hint.textContent = text;
+        hint.classList.toggle('ann-lost', !!text);
+    };
+    const LOST = '草稿没存住，刷新或关掉就会丢。写好马上存';
+    const draftKept = (ok) => {
+        const box = S.panel && (S.panel.matches('.ann-composer') ? S.ta : S.panel.querySelector('.ann-item .ann-ta'));
+        const hint = box && (box.said || S.panel.querySelector('.ann-hint'));
+        if (!hint) return ok || toast('有一段没写完的字没存住，刷新就会丢');
+        const no = barred(clean(box.value)) || (ok ? '' : LOST);
+        if (no || !box.asks) warn(hint, no);
+    };
+    // None is thrown out to make room: one that does not fit is said not to be kept.
+    const keepDraft = (t, text, imgs = S.t === t ? (S.pics || []).flatMap((p) => p.id || []) : []) => {
+        const ok = attempt(() => {
+            const d = drafts();
+            const mine = S.t === t;
+            let key = (mine && S.dk) || sig(t);
+            const at = Date.now();
+            // written in another tab since: both stay
+            const some = text || imgs.length;
+            if (some && d[key] && d[key].text !== text && !(mine && d[key].at === S.da)) key = `${key}~${at.toString(36)}`;
+            if (some) d[key] = { text, at, t: spotOf(t), ...(imgs.length ? { imgs } : {}) };
+            else if (mine && d[key] && d[key].at === S.da) delete d[key];
+            else return true;
+            if (mine) Object.assign(S, { dk: key, da: at });
+            putDrafts(d);
+            return true;
+        });
+        if (!host && !S.volatile) draftKept(!!ok); // around a workbench it is that page that keeps it, and says so
+    };
+    // what was typed and never saved, for the list: its place may be gone from the page, so it cannot only wait there
+    const unsaved = () => newest(drafts()).filter(isPlace);
+    // changes begun on a note, and never saved, whose note is no longer in the list
+    const editOf = (n) => (newest(drafts()).find(([key, d]) => key.split('~')[0] === 'edit|' + n.id && full(d)) || []);
+    const strays = () => newest(drafts()).filter(([key, d]) => /^edit\|/.test(key) && full(d) && !S.notes.some((n) => n.id === d.id && editOf(n)[0] === key));
+    // Where a draft was written, if that is still there and still the same: a list's fifth line may be another one by now
+    const seenAt = (t) => {
+        const m = t.kind === 'n' ? {} : markOf({ ...t, id: '', quote: t.quote || '' });
+        S.marks.delete('');
+        const at = m.el && m.el.closest('[data-anchor]');
+        const name = at && squash(at.getAttribute('data-anchor'));
+        const other = name && t.loc && !t.loc.startsWith(name) && t.loc !== clip(name, 24);
+        return !m.el || other || (t.kind === 't' ? !m.range : !t.thing && !says(m.el, t)) ? {} : m;
+    };
+    const elsewhere = (t) => !ours(t) || !!(window.__annotate.here && !window.__annotate.here(t));
+    const whereNow = (t) => (t.kind === 'n' || seenAt(t).el ? '' : elsewhere(t) ? '这是在另一页写的' : t.kind === 't' ? '原来的那段字已经改了，这里是当时引的原文' : '原来的地方现在找不到了，这里是当时引的原文');
+    const resume = (key, d) => {
+        const t = placed([key, d]);
+        const m = seenAt(t);
+        openComposer({ ...t, el: m.el || undefined, range: m.range || undefined, dk: key });
+    };
+    const showList = () => (list.hidden = !S.notes.length && !unsaved().length && !strays().length);
     const writing = () => !!(S.panel && S.panel.matches('.ann-composer') && typed());
     // Closing a composer with words in it asks first: save, drop, or keep writing. `then` runs once it is closed.
     const ask = (then) => {
@@ -1061,8 +1502,8 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
             };
             drop.onclick = () => {
                 const next = row.then;
-                clearTimeout(S.draftT);
-                keepDraft(S.t, '');
+                noDraft();
+                keepDraft(S.t, '', []);
                 closePanel();
                 if (next) next();
             };
@@ -1072,7 +1513,13 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
         row.then = then;
         row.querySelector('button').focus({ preventScroll: true });
     };
-    const tryClose = (then) => (writing() ? ask(then) : (closePanel(), then && then()));
+    const tryClose = (then) => {
+        if (writing()) return ask(then);
+        const half = editing() && S.panel.querySelector('.ann-item .ann-ta');
+        closePanel();
+        if (half && half.half()) toast(`改到一半的字留着了，点「${cfg.list}」接着改`);
+        if (then) then();
+    };
     // leave quickly and plainly (no spring), then go; without motion, at once
     const leave = (el, to, ms = 160) => {
         if (!el || matchMedia('(prefers-reduced-motion: reduce)').matches || !el.animate) return el && el.remove();
@@ -1083,6 +1530,7 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
         setTimeout(done, ms + 120);
     };
     const closePanel = (instant) => {
+        dueDraft(); // whatever closes a box, the words in it are still to be found
         if (S.drag) (cancelAnimationFrame(S.drag.raf), (S.drag = null));
         if (S.panel && instant === true) S.panel.remove();
         else if (S.panel)
@@ -1095,7 +1543,7 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
                       : { opacity: 0, scale: '.96' }
             );
         for (const p of S.pics || []) URL.revokeObjectURL(p.url);
-        Object.assign(S, { panel: null, t: null, ta: null, pics: null });
+        Object.assign(S, { panel: null, t: null, ta: null, pics: null, dk: null, da: null });
         scrim.hidden = ring.hidden = !(hovered = null);
     };
 
@@ -1120,12 +1568,23 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
         if (old) panel.classList.add('ann-still');
         const [title, hint, ol, manual, acts] = $(panel, 'strong .ann-hint ol textarea .ann-acts');
         title.textContent = `批注清单（${S.notes.length}）`;
-        hint.textContent = S.volatile
+        const waits = S.notes.filter((n) => up(n) && !n.stray).length;
+        const undone = unsaved().length + strays().length;
+        if (waits) hint.classList.add('ann-lost');
+        hint.textContent = waits
+            ? S.unkept
+                ? `有 ${waits} 条还没存进${HOME()}，这个浏览器也存不下，先别关这一页`
+                : `有 ${waits} 条还没存进${HOME()}，先留在这${bench() ? '个浏览器里，工作台开着就会自己存' : '台设备上，连上了会自己存'}`
+            : S.volatile && !host
             ? '这里存不住，刷新就会丢，记得复制'
             : !S.notes.length
-              ? '还没有批注：选中文字点「批注这段」，点「批注」再点内容，或者直接「留言」'
+              ? undone
+                  ? `有 ${undone} 段没写完的，可以接着写`
+                  : '还没有批注：选中文字点「批注这段」，点「批注」再点内容，或者直接「留言」'
               : S.cloud
-                ? '批注存在这份报告里：换设备、隔几天再打开都还在'
+                ? bench()
+                    ? '批注存在这台电脑的工作台里：换个浏览器、隔几天再打开都还在'
+                    : '批注存在这份报告里：换设备、隔几天再打开都还在'
                 : '';
         let on = null;
         S.notes.forEach((n, i) => {
@@ -1134,7 +1593,7 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
             const parts = '.ann-meta .ann-loc .ann-jump .ann-quote .ann-note .ann-imgs';
             const [meta, where, jumper, quote, text, imgs] = $(li, parts);
             const p = pageOf(n) || (cfg.page ? '报告' : '');
-            where.textContent = `${i + 1} · ${p ? p + ' · ' : ''}${n.kind === 'n' ? '留言' : n.loc || '页面'}${n.tag ? ' · ' + n.tag : ''}`;
+            where.textContent = `${i + 1} · ${p ? p + ' · ' : ''}${n.kind === 'n' ? '留言' : shown(n.loc) || '页面'}${n.tag ? ' · ' + n.tag : ''}`;
             if (n.kind === 'n' || !n.quote) jumper.remove();
             else {
                 jumper.onclick = () => jump(n);
@@ -1156,11 +1615,47 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
                 meta.prepend(grip);
                 where.after(mover(n, i, -1), mover(n, i, 1));
             }
+            if (up(n)) li.append(Object.assign(make('<p class="ann-hint ann-lost ann-waits"></p>'), { textContent: n.stray ? `${why(n.stray.gone, n.stray.why)}${S.unkept ? '。这个浏览器也存不下，先别关这一页' : ''}` : `还没存进${HOME()}` }));
+            if (n.stray && !(host && host.readonly)) li.append(button('另存成新批注', 'ann-link', () => anew(n, n.note)), twice('不要这些字', '确认不要', 'ann-link ann-bad', () => (letGo(n, n.stray), openDrawer())));
+            const [key, d] = editOf(n);
+            if (d && d.text !== n.note) {
+                li.append(Object.assign(make('<p class="ann-hint ann-half"></p>'), { textContent: `${d.gone ? why(d.gone) : '改到一半，还没存'}：「${clip(squash(d.text), 80)}」` }));
+                meta.lastChild.before(Object.assign(meta.lastChild.previousSibling, { textContent: '接着改' }));
+                if (!(host && host.readonly)) li.append(twice('不要这段改动', '确认不要', 'ann-link ann-bad', () => (dropDraft(key), openDrawer())));
+            }
+            const more = host && [!ours(n) || n.kind === 'n' || markOf(n).el ? '' : '原文已经改了，这里留着当时引的字', host.tell(n)].filter(Boolean).join('。');
+            if (more) li.append(Object.assign(make('<p class="ann-hint"></p>'), { textContent: more }));
+            if (host && host.readonly) meta.querySelectorAll('button,.ann-grip').forEach((b) => b.remove());
             ol.append(li);
             if (n.id === focus) on = li;
         });
-        if (S.notes.length) acts.append(twice('清空', '确认清空全部', 'ann-link ann-bad', () => drop()));
-        acts.append(button('留言', 'ann-btn', () => openComposer({ kind: 'n' })));
+        // what is not a note yet, or no longer: where it was, what it quoted then, and the words
+        const loose = (key, d, name, says) => {
+            const t = placed([key, d]);
+            const li = make('<li class="ann-item ann-loose"><div class="ann-meta"><span class="ann-loc"></span></div><span class="ann-quote"></span><p class="ann-note"></p><div class="ann-imgs" hidden></div><p class="ann-hint"></p></li>');
+            const [where, quote, text, imgs, tells] = $(li, '.ann-loc .ann-quote .ann-note .ann-imgs .ann-hint');
+            imgs.replaceChildren(...(d.imgs || []).map((id) => thumb('/_blob/' + id)));
+            imgs.hidden = !(d.imgs && d.imgs.length);
+            where.textContent = [name, pageOf(t), t.kind === 'n' ? '留言' : shown(t.loc) || '页面', t.tag].filter(Boolean).join(' · ');
+            Object.assign(quote, { textContent: `「${t.quote}」`, hidden: !t.quote });
+            text.textContent = d.text;
+            tells.textContent = says(t);
+            ol.append(li);
+            return [li, t];
+        };
+        const fixed = host && host.readonly;
+        for (const [key, d] of strays()) {
+            const [li, t] = loose(key, d, '改到一半', () => (d.gone ? why(d.gone) : '改的那条已经不在清单里了：处理过了，或者在别处删了'));
+            if (fixed) continue;
+            const n = { ...t, id: d.id, note: (d.base || [])[0] || '', imgs: d.imgs, cloud: 1 };
+            li.firstChild.append(d.gone ? button('另存成新批注', 'ann-link', () => anew(n, d.text, key)) : button('接着改', 'ann-link', () => edit(li, n, key)), twice('不要了', '确认不要', 'ann-link ann-bad', () => (dropDraft(key), openDrawer())));
+        }
+        for (const [key, d] of unsaved()) {
+            const [li] = loose(key, d, '没写完', whereNow);
+            if (!fixed) li.firstChild.append(button('接着写', 'ann-link', () => resume(key, d)), twice('丢掉', '确认丢掉', 'ann-link ann-bad', () => (dropDraft(key), openDrawer())));
+        }
+        if (S.notes.length && !(host && host.readonly)) acts.append(twice('清空', '确认清空全部', 'ann-link ann-bad', () => drop()));
+        if (!(host && host.readonly)) acts.append(button('留言', 'ann-btn', () => openComposer({ kind: 'n' })));
         const copyAll = button('复制全部', 'ann-btn ann-primary', () => copy(manual, hint));
         acts.append(Object.assign(copyAll, { disabled: !S.notes.length }));
         show(panel);
@@ -1299,33 +1794,121 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
         for (const x of items) if (x !== li) x.classList.add('ann-glide');
         d.raf = requestAnimationFrame(tick);
     };
-    const edit = (li, n) => {
+    // the words of a change that has nowhere to go, as a note of their own on the same place
+    const anew = async (n, text, key) => {
+        const m = seenAt(n);
+        const imgs = n.imgs || [];
+        // on the web a note's pictures go with it when it is taken away; the workbench keeps them
+        const got = await add({ ...n, ...n.extra, id: undefined, dk: 'new', el: m.el, range: m.range, extra: null, lost: bench() ? 0 : imgs.length }, text, bench() ? imgs : []);
+        if (got === false) return toast(NOWHERE());
+        if (key) dropDraft(key);
+        const old = S.notes.find((x) => x.id === n.id);
+        if (old && old.stray) letGo(old, old.stray);
+    };
+    // Puts other words into a note, and says what came of it, in the words of send() or 'same'. `base`: what it said when the
+    // reader began. Kept with nobody else, it is the copy in this browser that tells whether it is still the same one.
+    const change = async (n, text, base) => {
+        let cur = S.notes.find((x) => x.id === n.id);
+        if (cur && cur.note === text) return up(cur) ? sent(cur) : 'same';
+        if (!cur && !S.cloud && !bench()) return 'deleted';
+        if (!cur && !bench()) return 'gone';
+        if (cur && !up(cur) && !base.includes(cur.note)) return (S.now = cur.note), 'changed';
+        if (!cur) S.notes.push((cur = { ...n, cloud: 1 }));
+        S.went.delete(n.id);
+        cur.bases = cur.wait || !cur.cloud ? cur.bases || [] : base;
+        Object.assign(cur, { note: text, ed: Date.now() });
+        if (S.cloud || bench()) cur.wait = 1;
+        else delete cur.bases;
+        delete cur.stray;
+        S.notes.sort(order);
+        save();
+        if (!S.cloud && !bench()) return S.volatile ? 'volatile' : 'saved';
+        const r = await sent(cur);
+        // taken away in another tab of this browser before its turn came: these words are not in what was taken away
+        return r === 'dropped' && !base.includes(text) ? astray(cur, { gone: 'deleted', now: base[base.length - 1] }) : r;
+    };
+    // A note's words are changed in the list. What is typed is kept under the note's number as it is typed: however the box
+    // goes away, it is there to go on with. The box goes only when the words are kept, or the reader says they are not wanted.
+    const edit = (li, n, from) => {
         const ta = make('<textarea class="ann-ta" rows="3" enterkeyhint="done" aria-label="改批注"></textarea>');
         const row = make('<div class="ann-row"></div>');
-        const back = () => openDrawer(n.id);
-        // writes what is in the box into the note; false when there is nothing to keep (an emptied note with no pictures)
-        const commit = () => {
-            if (!clean(ta.value) && !(n.imgs && n.imgs.length)) return false;
-            // the list may have been read again from the database meanwhile: the note as it is now
-            const cur = S.notes.find((x) => x.id === n.id) || n;
-            if (cur.note !== clean(ta.value)) {
-                cur.note = clean(ta.value);
-                save();
-                send(cur);
-            }
-            return true;
+        const said = make('<p class="ann-hint" aria-live="polite"></p>');
+        let [key, old] = from ? [from, drafts()[from]] : editOf(n);
+        let at = old && old.at;
+        key = key || 'edit|' + n.id;
+        const base = old && old.gone !== 'changed' && old.base ? old.base : [...(n.bases || []), n.note];
+        const jot = () => {
+            const ok = attempt(() => {
+                const d = drafts();
+                if (d[key] && d[key].at !== at && d[key].text !== ta.value) key = `edit|${n.id}~${Date.now().toString(36)}`; // another tab's
+                if (clean(ta.value) === n.note || !clean(ta.value)) delete d[key];
+                else d[key] = { text: ta.value, at: (at = Date.now()), id: n.id, base, imgs: n.imgs, t: spotOf({ ...n, ...n.extra }) };
+                putDrafts(d);
+                return true;
+            }, false);
+            if (!host && !S.volatile) draftKept(ok);
         };
-        const keep = () => {
-            if (!commit()) return ta.focus();
-            back();
-            toast('改好了');
+        Object.assign(ta, { said, asks: false, half: () => clean(ta.value) && clean(ta.value) !== n.note });
+        ta.addEventListener('input', () => {
+            if (!ta.asks) warn(said, barred(clean(ta.value)));
+            soonDraft(jot);
+        });
+        const back = () => openDrawer(n.id);
+        // only what this box put down: another tab may be writing on the same note
+        const forget = () => ((ta.over = true), noDraft(), (drafts()[key] || {}).at === at && dropDraft(key));
+        // it can no longer go where it was: said in the box, which stays, with the two things that can be done
+        const stuck = (r) => {
+            ta.asks = true;
+            const d = drafts()[key];
+            if (d && clean(d.text) === clean(ta.value)) at = d.at; // refused, it was put down once more: still this box's own
+            warn(said, `${why(r)}${r === 'refused' ? '。字还在框里' : ''}${r === 'changed' && S.now ? `。那边现在写的是：「${clip(squash(S.now), 60)}」` : ''}`);
+            row.replaceChildren(
+                twice('不要了', '确认不要', 'ann-btn', () => (forget(), openDrawer())),
+                button('另存成新批注', 'ann-btn ann-primary', () => {
+                    const text = clean(ta.value);
+                    if (!text) return ta.focus();
+                    if (barred(text)) return toast(barred(text));
+                    noDraft();
+                    anew(n, text, key);
+                })
+            );
+        };
+        // true once what is in the box is kept
+        const commit = async () => {
+            const text = clean(ta.value);
+            if (ta.asks || ta.readOnly) return false;
+            if (!text && !(n.imgs && n.imgs.length)) return false;
+            if (barred(text)) return warn(said, barred(text)), false;
+            dueDraft();
+            ta.readOnly = store.disabled = true;
+            const r = await change(n, text, base);
+            if (host) await S.put;
+            ta.readOnly = store.disabled = false;
+            ta.done = r;
+            if (r === 'waiting' && S.unkept) return warn(said, NOWHERE()), false;
+            if (/^(saved|reopened|waiting|same|volatile)$/.test(r)) return forget(), true;
+            if (r === 'dropped') return forget(), true;
+            stuck(r);
+            return false;
+        };
+        const SAY = { saved: '改好了', same: '没有改动', reopened: '这条刚被处理过，你改的字已经存上，会重新处理', volatile: '改了，但这里存不住，刷新前记得复制' };
+        const keep = async () => {
+            const box = S.panel;
+            if (!(await commit())) return ta.isConnected && ta.focus();
+            if (S.panel === box) back();
+            toast(SAY[ta.done] || (ta.done === 'waiting' ? (S.unkept ? NOWHERE_ELSE() : NOT_KEPT()) : '这条已经删掉了'));
         };
         // 复制全部 while this note is open keeps it first (it used to copy the old text and then close the list, losing the edit)
         ta.commit = commit;
-        field(ta, keep, back).value = n.note;
-        row.append(button('取消', 'ann-btn', back), button('保存', 'ann-btn ann-primary', keep));
-        for (const b of li.querySelectorAll('.ann-meta button')) b.remove();
-        li.querySelector('.ann-note').replaceWith(ta, row);
+        ta.again = () => !ta.over && ta.half() && (drafts()[key] || {}).at !== at && jot();
+        const quit = () => (clean(ta.value) === n.note ? (forget(), back()) : back());
+        field(ta, keep, quit).value = old ? old.text : n.note;
+        if (old) said.textContent = '上次改到一半的，接着改';
+        const store = button('保存', 'ann-btn ann-primary', keep);
+        const never = twice('不改了', '确认不要这些字', 'ann-btn', () => (forget(), back()));
+        row.append(never, store);
+        for (const b of li.querySelectorAll('.ann-meta button,.ann-half,.ann-half~.ann-link')) b.remove();
+        li.querySelector('.ann-note').replaceWith(ta, said, row);
         // no moving while a note is open for editing (a move redraws the list)
         li.closest('.ann-panel').classList.add('ann-editing');
         // editing in the phone's list: the list moves up out of the keyboard's way, this note in view
@@ -1337,6 +1920,7 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
     };
     // one note, or all of them
     const drop = (n) => {
+        bury(...(n ? [n] : S.notes).map((x) => x.id));
         for (const gone of n ? [n] : S.notes) unsend(gone);
         S.notes = n ? S.notes.filter((x) => x.id !== n.id) : [];
         if (n) S.marks.delete(n.id);
@@ -1349,8 +1933,10 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
     const copy = async (manual, hint, text) => {
         // a note still open for editing in the list is kept first, so what is copied is what is on screen
         const open = S.panel && S.panel.querySelector('.ann-item .ann-ta');
-        if (open && open.commit && !open.commit()) {
+        if (open && open.commit && !(await open.commit())) {
             open.focus();
+            if (open.asks) return;
+            if (clean(open.value)) return; // too long, or it cannot be saved now: said by its own box
             if (hint) hint.textContent = '这条批注空着：写上内容或点取消，再复制';
             else toast('有一条批注空着：写上内容或点取消，再复制');
             return;
@@ -1362,7 +1948,21 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
             if (S.panel && S.panel.matches('.ann-drawer')) closePanel();
             return toast('已复制，粘贴到对话里就行');
         } catch {
-            // no async clipboard (some app views, plain http): select the text for a manual copy, in the list
+            // no async clipboard (some app views, plain http): the older way still copies during a click
+            const area = Object.assign(document.createElement('textarea'), { value: text, readOnly: true });
+            area.style.cssText = 'position:fixed;top:0;left:0;opacity:0';
+            root.append(area);
+            const back = document.activeElement;
+            area.focus({ preventScroll: true });
+            area.select();
+            const done = attempt(() => document.execCommand('copy'), false);
+            area.remove();
+            if (back && back.focus) back.focus({ preventScroll: true });
+            if (done) {
+                if (S.panel && S.panel.matches('.ann-drawer')) closePanel();
+                return toast('已复制，粘贴到对话里就行');
+            }
+            // neither: select the text for a manual copy, in the list
         }
         if (!manual) {
             openDrawer();
@@ -1689,12 +2289,33 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
                     ? closeFind()
                     : hideChip()));
 
+    // What this same page kept under another title: drafts always, notes only for the workbench (a report published again
+    // under a new title had its notes dealt with)
+    const oldNames = () =>
+        attempt(() => {
+            const keys = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i));
+            for (const key of keys.filter((k) => k.startsWith(`annotate2:${cfg.source}|`) && !k.startsWith(S.key + ':') && k !== S.key)) {
+                if (/:drafts$/.test(key)) {
+                    for (const [k, d] of Object.entries(stored(key, {}))) if (full(d) && !putDraft(k, d)) return;
+                    localStorage.removeItem(key);
+                } else if (bench() && !/:(gone|probe)$/.test(key)) {
+                    S.notes.push(...load(key).filter((n) => (!n.cloud || n.wait) && !S.notes.some((x) => x.id === n.id)));
+                    localStorage.setItem(S.key, JSON.stringify(S.notes));
+                    localStorage.removeItem(key);
+                }
+            }
+        });
     const start = () => {
         // annotate2: notes the browser-only layer kept for a page that is now republished were handled from the
         // copied list already; under a new key they are not sent up into the database as if they were new
         // the report's pages share one key: its source and its title
         S.key = `annotate2:${cfg.source || location.pathname}|${reportTitle()}`;
+        // the workbench has one, whatever it is called today
+        if (bench() && !host) S.key = `annotate2:${cfg.source}|`;
         S.notes = load();
+        if (cfg.source && !host) oldNames();
+        const gone = buried();
+        S.notes = S.notes.filter((n) => !gone.has(n.id));
         const probe = S.key + ':probe';
         S.volatile = !attempt(() => (localStorage.setItem(probe, 1), localStorage.removeItem(probe), 1));
         root = make(ROOT);
@@ -1710,13 +2331,23 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
         list.onclick = () => (S.panel && S.panel.matches('.ann-drawer') ? closePanel() : tryClose(() => openDrawer()));
         // leaving or reloading the page with words in the box: the browser asks too (the draft is kept anyway)
         addEventListener('beforeunload', (e) => {
+            dueDraft(); // what was typed in the last moment is kept too
             if (!writing()) return;
-            // what was typed in the last moment is kept too
-            clearTimeout(S.draftT);
-            if (clean(S.ta.value)) keepDraft(S.t, S.ta.value);
             e.preventDefault();
             e.returnValue = '';
         });
+        // a phone may never say it is leaving
+        addEventListener('pagehide', dueDraft);
+        document.addEventListener('visibilitychange', () => document.hidden && dueDraft());
+        // written, or taken away, in another tab
+        addEventListener('storage', (e) => {
+            if (!e.key || !e.key.startsWith(S.key)) return;
+            join();
+            stillMine();
+            paint();
+            redraw();
+        });
+        addEventListener('online', () => flush());
         copier.onclick = () => copy();
         let closer;
         [finder, q, count, seek] = $(root, '.ann-find .ann-q .ann-count .ann-seek');
@@ -1784,12 +2415,16 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
         });
         addEventListener('load', paint); // late images and fonts move things: marks and pins again
         // inner scrollers and late layout move the pins; a fold opening or closing moves them on or off its line
-        addEventListener('scroll', (e) => (e.target !== document ? later() : B.from.length && rest(160)), passive);
+        addEventListener('scroll', (e) => {
+            if (e.target !== document) return later();
+            if (window.__annotate.under && hovered && !ring.hidden) frame(ring, hovered);
+            if (B.from.length) rest(160);
+        }, passive);
         document.addEventListener('toggle', later, true);
         document.addEventListener('selectionchange', () => {
             clearTimeout(timer);
             timer = setTimeout(() => {
-                const s = !S.picking && !S.panel && selInfo();
+                const s = !S.picking && !S.panel && !(host && host.readonly) && selInfo();
                 if (s) showChip(s);
                 else hideChip();
             }, 250);
@@ -1798,6 +2433,7 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
             for (const type of ['resize', 'scroll']) visualViewport.addEventListener(type, () => fit());
         if (window.ResizeObserver) new ResizeObserver(later).observe(document.body);
         paint();
+        window.__annotate.hosted();
         connect();
         jumpTo();
     };

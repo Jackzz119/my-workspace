@@ -254,7 +254,8 @@ button.fold-all {
 /* Images: embedded in the page; images on consecutive lines sit side by side when there is room */
 .figs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 12px; margin: 1rem 0 1.3rem; }
 figure.img { margin: 0; border: 1px solid var(--rule); border-radius: 10px; background: var(--surface); overflow: hidden; }
-figure.img img { display: block; width: 100%; height: auto; }
+figure.img img, figure.img video { display: block; width: 100%; height: auto; }
+figure.img video { background: #000; max-height: 80vh; }
 figure.img figcaption { padding: 7px 12px; border-top: 1px solid var(--rule); font-size: 0.8125rem; line-height: 1.5; color: var(--muted); }
 
 /* Code: one row per diff line, wrapped rather than scrolled */
@@ -499,12 +500,8 @@ details.toc-mobile nav { max-height: 60vh; overflow: auto; padding: 0 8px 10px; 
 <script>
 (() => {
     // Mark the contents entry for the part being read, in the rail and in the phone contents.
+    // The page's words may be changed in place (the workbench says so with report-updated): then it is all looked up again.
     const links = new Map();
-    for (const a of document.querySelectorAll('.toc a[href^="#"]')) {
-        const id = decodeURIComponent(a.getAttribute('href').slice(1));
-        if (!links.has(id)) links.set(id, []);
-        links.get(id).push(a);
-    }
     let current = null;
     const mark = (id) => {
         if (id === current) return;
@@ -512,22 +509,35 @@ details.toc-mobile nav { max-height: 60vh; overflow: auto; padding: 0 8px 10px; 
         current = id;
         for (const a of links.get(id) || []) a.setAttribute('aria-current', 'true');
     };
-    if ('IntersectionObserver' in window) {
-        const watcher = new IntersectionObserver(
+    const watcher =
+        'IntersectionObserver' in window &&
+        new IntersectionObserver(
             (entries) => {
                 for (const entry of entries) if (entry.isIntersecting) mark(entry.target.id);
             },
             { rootMargin: '-12% 0px -78% 0px' }
         );
+    const contents = () => {
+        links.clear();
+        if (watcher) watcher.disconnect();
+        for (const a of document.querySelectorAll('.toc a[href^="#"]')) {
+            const id = decodeURIComponent(a.getAttribute('href').slice(1));
+            if (!links.has(id)) links.set(id, []);
+            links.get(id).push(a);
+        }
         for (const id of links.keys()) {
             const el = document.getElementById(id);
-            if (el) watcher.observe(el);
+            if (el && watcher) watcher.observe(el);
         }
-    }
+    };
+    contents();
+    document.addEventListener('report-updated', contents);
 
-    // Copy a shell command; where the clipboard is refused, select it for a manual copy.
-    for (const button of document.querySelectorAll('button.copy')) {
-        button.addEventListener('click', () => {
+    // Copy a shell command; where the clipboard is refused, select it for a manual copy. One listener for all of them: the
+    // workbench may put new ones on the page while it is open.
+    document.addEventListener('click', (event) => {
+        const button = event.target.closest?.('button.copy');
+        if (button) {
             const code = button.closest('figure').querySelector('code');
             const settle = (label) => {
                 button.textContent = label;
@@ -545,8 +555,8 @@ details.toc-mobile nav { max-height: 60vh; overflow: auto; padding: 0 8px 10px; 
             } catch {
                 select();
             }
-        });
-    }
+        }
+    });
 
     // Close the phone contents after a jump.
     const phoneToc = document.querySelector('details.toc-mobile');
@@ -621,18 +631,26 @@ details.toc-mobile nav { max-height: 60vh; overflow: auto; padding: 0 8px 10px; 
     );
     const target = unfoldTo(location.hash);
     if (target) target.scrollIntoView();
-    const folds = [...document.querySelectorAll('details.fold')];
+    let folds = [...document.querySelectorAll('details.fold')];
     if (folds.length) {
         // the page tools: how many there are, and one button that opens them all or folds them all
         const alls = [...document.querySelectorAll('button.fold-all')];
         for (const el of [...alls, ...document.querySelectorAll('.fold-tools')]) el.hidden = false;
-        for (const el of document.querySelectorAll('.fold-count')) el.textContent = folds.length;
+        const tally = () => {
+            for (const el of document.querySelectorAll('.fold-count')) el.textContent = folds.length;
+        };
+        tally();
         const sync = () => {
             const open = folds.every((d) => d.open);
             for (const b of alls) b.textContent = open ? '全部收起' : '全部展开';
         };
         sync();
         document.addEventListener('toggle', (event) => event.target.matches?.('details.fold') && sync(), true);
+        document.addEventListener('report-updated', () => {
+            folds = [...document.querySelectorAll('details.fold')];
+            tally();
+            sync();
+        });
         // What is being read stays where it is on screen while folds above it open or close; when it goes into a
         // fold that closes, that fold's line stays there instead. The browser's own scroll anchoring waits meanwhile.
         const main = document.querySelector('main');

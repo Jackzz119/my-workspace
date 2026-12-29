@@ -1,6 +1,6 @@
 // model.js — a 3D thing one can turn, take apart and pose. Plain WebGL2, no library. What differs per project (how its
 // mesh file is read, how it bends, how it is lit) comes from the project's own kit, a module kept in the library beside
-// the mesh; its shape is written down in workbench.md. Nothing is drawn unless something changed and the picture is on screen.
+// the mesh; its shape is written down in workbench-cards.md. Nothing is drawn unless something changed and the picture is on screen.
 import { h } from './text.js';
 
 const rad = Math.PI / 180;
@@ -44,7 +44,7 @@ function program(gl, vertex, fragment, names) {
 // one version of the thing, on the graphics card
 async function load(gl, { mesh, skin, kit }) {
     const get = async (id) => { const r = await fetch(`/a/${id}`); if (!r.ok) throw new Error(`素材不见了：${id}`); return r; };
-    const [json, picture, { default: K }] = await Promise.all([get(mesh).then((r) => r.json()), get(skin).then((r) => r.blob()).then((b) => createImageBitmap(b, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' })), import(`/a/${kit}`)]);
+    const [json, picture, { default: K }] = await Promise.all([get(mesh).then((r) => r.json()), get(skin).then((r) => r.blob()).then((b) => createImageBitmap(b, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' })), import(`/kit/${kit}`)]);
     const { data, stride, layout, uv, index } = K.read(json);
     const wide = (data.length * 4) / stride > 65535;
     const names = Object.keys(layout);
