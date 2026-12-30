@@ -42,6 +42,8 @@ const sum = (P, states) => ({
     checked: states.filter((s) => s === P.steps[0][0]).length,
     counts: [...P.steps, [UNCLEAR, 0]].map(([name, score]) => [name, states.filter((s) => s === name).length, score])
 });
+// a few are named, so that nobody has to look a number up
+const named = (items) => items.map((i) => `${i.id}${i.title ? `「${i.title.split(/[：，。；（]/)[0]}」` : ''}`).join('、');
 export function progress(P, r, items) {
     const failed = items.filter((i) => i.check && !i.check.pass);
     const open = items.filter((i) => i.state !== P.steps[0][0]);
@@ -49,7 +51,7 @@ export function progress(P, r, items) {
     const held = open.filter((i) => holds.some((w) => (i.waits || '').includes(w)));
     return {
         unit: '条', ...sum(P, items.map((i) => i.state)),
-        stuck: [held.length && `${held.length} 条在等${holds.join('、')}`, failed.length && `${failed.map((i) => i.id).join('、')} 上次没过验收，等复验`].filter(Boolean).join('；')
+        stuck: [held.length && `${held.length > 3 ? `${held.length} 条` : named(held)} 在等${holds.join('、')}`, failed.length && `${named(failed)} 上次没过验收，等复验`].filter(Boolean).join('；')
     };
 }
 // A line of work told in a few big parts. rows: the table its own people keep, one part a row: name, step, one sentence.

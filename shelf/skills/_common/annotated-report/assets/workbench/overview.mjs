@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { HERE, changeNotes, everyNote, openData, readJson, writeJson } from './lib.mjs';
+import { HERE, asScript, changeNotes, everyNote, listWriter, openData, readJson, writeJson } from './lib.mjs';
 import { CHANGED, answered, loose, merge, renamer, settle } from './merge.mjs';
 import { inlineAnnotate } from '../inline.mjs';
 
@@ -70,8 +70,6 @@ export function collect(data, problems = [], { accept } = {}) {
     });
 }
 
-// the browser files as one script: no import, no export
-export const bundle = () => ['text.js', 'overview.js'].map((f) => fs.readFileSync(path.join(HERE, f), 'utf8').replace(/^import .*$/gm, '').replace(/^export (?=const|function|async)/gm, '')).join('\n');
 const LIMIT = 3 * 2 ** 20;
 export function snapshot(data, view) {
     const two = (n) => String(n).padStart(2, '0');
@@ -81,14 +79,15 @@ export function snapshot(data, view) {
     const title = `${data.config.title} 总览`;
     const css = ['style.css', 'overview.css'].map((f) => fs.readFileSync(path.join(HERE, f), 'utf8')).join('\n');
     const safe = JSON.stringify(view).replace(/</g, '\\u003c');
-    const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><style>${css}</style></head><body><main></main><script>(()=>{${bundle().replace(/<\/script/gi, '<\\/script')}
+    const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><style>${css}</style></head><body><main></main><script>(()=>{${`${asScript('text.js', 'overview.js')}\n${listWriter()}`.replace(/<\/script/gi, '<\\/script')}
 const view=${safe};
 const main=document.querySelector('main');
 const layer=()=>window.__annotate;
 const page=mount(main,{mode:'snapshot',decide:async(t,choice)=>{for(const n of layer().notes().filter((n)=>n.extra?.thing===t.id&&n.tag&&n.extra.mark))layer().remove(n.id);if(choice){const o=t.ask.options.find((x)=>x.id===choice);layer().put(document.getElementById('t-'+t.id),o.label,{mark:t.ask.mark});return{choice,at:new Date().toISOString()}}}});
 const tell=()=>page.notes(layer().notes().map((n)=>({...n,...n.extra})));
 const back=()=>{for(const n of layer().notes())if(n.extra?.mark){const t=view.things.find((x)=>x.id===n.extra.thing);const o=t?.ask?.options.find((x)=>x.label===n.tag);if(o)t.answer={choice:o.id,at:n.at}}};
-addEventListener('DOMContentLoaded',()=>{Object.assign(layer(),{about:(el)=>page.about(el),extra:(t)=>({el:document.createElement('span'),read:()=>({thing:t.thing,was:t.was})}),label:plainly,stamp:(n)=>'（编号 '+n.id+'）',changed:tell});back();page.update(view);tell();layer().repaint()});
+const copied=()=>writeList(document.title,'总览快照 ${code}',layer().notes(),({kind,loc,path,off,tag,imgs,extra})=>({kind,loc:loc||undefined,path,off,tag,imgs,thing:extra?.thing}));
+addEventListener('DOMContentLoaded',()=>{Object.assign(layer(),{about:(el)=>page.about(el),extra:(t)=>({el:document.createElement('span'),read:()=>({thing:t.thing,was:t.was})}),label:plainly,exportText:copied,changed:tell});back();page.update(view);tell();layer().repaint()});
 })()</script></body></html>`;
     const page = inlineAnnotate(html, { source: `总览快照 ${code}`, title });
     if (page.length > LIMIT) throw new Error(`快照有 ${(page.length / 2 ** 20).toFixed(1)} MB，超过 3 MB`);
@@ -97,17 +96,4 @@ addEventListener('DOMContentLoaded',()=>{Object.assign(layer(),{about:(el)=>page
     const file = path.join(dir, `总览-${code}.html`);
     fs.writeFileSync(file, page);
     return { file, code, size: page.length };
-}
-
-// What the reader copied out of a snapshot, told apart again: [{ id, addr, thing, tag, note }]
-export function readPasted(text) {
-    const head = /^批注｜.*（总览快照 (\d{8}-\d{4})）\s*$/m.exec(text);
-    if (!head) throw new Error('这不是从总览快照里复制出来的：第一行要有「总览快照」和时间');
-    const out = [];
-    for (const line of text.slice(head.index + head[0].length).split(/\r?\n/)) {
-        const m = /^\d+\. \[(总览\/([\w.-]+)[^\]]*|留言)\]（编号 ([\w-]+)）/.exec(line);
-        if (m) out.push({ id: m[3], addr: m[2] ? m[1].split(' · ').slice(0, 2).join(' · ') : '', thing: m[2] || '', tag: m[2] ? m[1].split(' · ')[2] || '' : '', lines: [] });
-        else out.at(-1)?.lines.push(line);
-    }
-    return { code: head[1], notes: out.map(({ lines, ...n }) => ({ ...n, note: lines.join('\n').trim() })) };
 }

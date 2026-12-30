@@ -55,11 +55,14 @@ const say = (p, source, items, more = {}) => write(path.join(p.root, `${source}.
 const view = (p) => read(path.join(p.at, 'auto', 'overview.json'));
 const thing = (p, id) => view(p).things.find((t) => t.id === id);
 const decided = (p, id) => { const all = fs.existsSync(p.notes) ? read(p.notes) : { notes: [] }; const mark = thing(p, id).ask.mark; (all.decisions ||= []).push({ thing: id, mark, choice: 'yes', label: '可以', at: new Date().toISOString(), saw: { title: `事 ${id}`, question: '可以吗', show: ask.show } }); write(p.notes, all); return mark; };
+// the number of the list `wb clean` made; and all that lies in a folder, name by name and byte by byte
+const listOf = (r) => /cleanup[\\/]([0-9a-f]{6})\.html/.exec(r.out)?.[1];
+const treeOf = (dir) => fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => path.join(e.parentPath, e.name)).sort().map((f) => `${f} ${createHash('sha256').update(fs.readFileSync(f)).digest('hex')}`).join('\n');
 const note = (id, more = {}) => ({ id, state: 'open', kind: 'e', addr: '猫/版本/一', note: `意见 ${id}`, at: new Date().toISOString(), ...more });
 
-// the port, seen from outside
+// the port, seen from outside; a connection of its own each time: a command run here holds this process up for long enough that one kept from before has been closed meanwhile
 const call = (where, { method = 'GET', headers = {}, body } = {}) => new Promise((ok) => {
-    const r = http.request({ host: '127.0.0.1', port, path: where, method, headers: { host: `localhost:${port}`, ...headers } }, (res) => { const parts = []; res.on('data', (d) => parts.push(d)); res.on('end', () => ok({ code: res.statusCode, head: res.headers, rules: res.rawHeaders.filter((_, i, all) => i % 2 && /^content-security-policy$/i.test(all[i - 1])), body: Buffer.concat(parts) })); });
+    const r = http.request({ host: '127.0.0.1', port, path: where, method, agent: false, headers: { host: `localhost:${port}`, ...headers } }, (res) => { const parts = []; res.on('data', (d) => parts.push(d)); res.on('end', () => ok({ code: res.statusCode, head: res.headers, rules: res.rawHeaders.filter((_, i, all) => i % 2 && /^content-security-policy$/i.test(all[i - 1])), body: Buffer.concat(parts) })); });
     r.on('error', (e) => ok({ code: 0, error: e.code }));
     r.end(body);
 });
@@ -101,7 +104,7 @@ await part(async () => { await hello({ blob: EVIL }); out.hello = [...asked]; })
 await part(async () => { await hello({}); out.fine = [...asked]; await say({ what: 'swapped', state: 'done', blob: EVIL }); rep.editions[0].pages['index.html'] = C; R.look(); await tick(); out.swapped = [...asked]; });
 await part(async () => { out.names = []; for (const name of ['../../api/boot', '__proto__', 'constructor']) { await hello({ name, blob: A }); await say({ what: 'place', place: { name, y: 1, open: [] } }); store.set('workbench-trail', '[]'); R.one('rep', { n: 1, place: { name, y: 1, open: [] } }); out.names.push(frame.src); } });
 await part(async () => { await hello({}); store.clear(); const d = (text) => ({ text, at: 1, t: { kind: 'n', loc: '', page: '' } }); for (const key of ['__proto__', 'constructor', 'x']) await say({ what: 'draft', key, draft: d('坏') }); await say({ what: 'draft', key: 'n||||', draft: d('好') }); out.keys = Object.keys(JSON.parse(store.get('workbench-drafts:rep') || '{}')).length;
-  heard = []; await say({ what: 'draft', key: 'n|a|||', draft: d('一') }); await say({ what: 'draft', key: 'n|b|||', draft: d('长'.repeat(3e6)) }); out.kept = heard.filter((m) => m.what === 'kept').map((m) => m.ok); out.stored = (store.get('workbench-drafts:rep') || '').length;
+  heard = []; await say({ what: 'draft', key: 'n|a|||', draft: d('一') }); await say({ what: 'draft', key: 'n|b|||', draft: d('长'.repeat(3e6)) }); for (let i = 0; i < 80 && heard.length < 2; i++) await tick(); /* a busy computer takes longer over it */ out.kept = heard.filter((m) => m.what === 'kept').map((m) => m.ok); out.stored = (store.get('workbench-drafts:rep') || '').length;
   heard = []; full = true; await say({ what: 'draft', key: 'n|a|||', draft: d('二') }); full = false; out.full = heard.find((m) => m.what === 'kept')?.ok; });
 await part(async () => { await hello({}); went.length = 0; const place = { y: 0, open: [] }; for (const to of ['#/card/cat/versions', '#/card/__proto__', '#/rounds/r1/A-1']) await say({ what: 'go', to, place }); out.went = [...went]; went.length = 0; for (const to of ['https://example.com', '//example.com', 'javascript:1', '#/api/x', null, 7, ['#/now']]) await say({ what: 'go', to, place }); out.stayed = went.length === 0; });
 await part(async () => { await hello({}); sent.length = 0; await say({ what: 'image', n: 1, blob: new Blob(['x'], { type: 'text/html' }) }); await say({ what: 'image', n: 2, blob: new Blob(['x'], { type: 'image/png' }) }); out.images = sent.length;
@@ -165,6 +168,8 @@ const groups = {
             ['backup 备份', ['backup'], () => copies(p).length > 0],
             ['restore 补回', () => ['restore', copies(p)[0]], () => read(p.notes).notes.length > 0],
             ['report 更新报告', ['report', 'rep', 'page', '--on', '1', '--name', '对比'], () => read(p.notes).reports.rep.editions.length === 1, () => page(p, '第一版')],
+            ['report --file 出静态页', ['report', 'rep', '--file'], () => fs.existsSync(path.join(p.library, 'snapshots/报告-rep.html'))],
+            ['take 收回静态页上写的', ['take', 'away.txt'], () => read(p.notes).notes.some((n) => n.report === 'rep' && n.note === '静态页上写的'), () => write(path.join(p.root, 'away.txt'), '批注｜对比（工作台的报告 rep 第 1 期 20260101-000000）\n\n1. [留言]（编号 abcd5678）\n静态页上写的\n')],
             ['report-next 翻期', ['report-next', 'rep', 'page', '--from', '1'], () => read(p.notes).reports.rep.editions.length === 2, () => { const v = read(p.notes); v.notes.push(note('repo0001', { report: 'rep', on: 1, state: 'done', doneIn: 1 })); write(p.notes, v); page(p, '第二版'); }],
             ['clean 列出没人用的', ['clean'], () => true],
             ['check 检查', ['check'], (r) => r.out.includes('处不对')],
@@ -215,7 +220,7 @@ const groups = {
         say(p, 'a', [item('x')], { at: '2026-12-01T00:00:00.000Z' }); p.wb('refresh');
         const early = thing(p, 'x').title;
         say(p, 'a', [item('x', { title: '新的标题' })]);
-        is('没开着时 open 说没开，不去开', p.wb('open').out.includes('没开着') && (await closed()));
+        is('没开时 open 说页面没开、登记照旧，不去开', ['页面没开', '登记照旧'].every((x) => p.wb('open').out.includes(x)) && (await closed()));
         const helper = path.join(top, 'helper.mjs');
         write(helper, `import{spawnSync}from'node:child_process';const r=spawnSync(process.execPath,${JSON.stringify([path.join(p.assets, 'workbench/wb.mjs'), 'start'])},{cwd:${JSON.stringify(p.root)},encoding:'utf8'});console.log(r.stdout+r.stderr)`);
         const h = spawnSync(process.execPath, [helper], { encoding: 'utf8', env, timeout: 60e3 });
@@ -236,13 +241,35 @@ const groups = {
         const part = (range) => call('/a.mp4', { headers: { host: `clip.localhost:${port}`, range } });
         const [r1, r2, r3, r4] = [await part('bytes=2-4'), await part('bytes=7-'), await part('bytes=-3'), await part('bytes=20-')];
         is('短片能分段取：中间一段、到末尾、最后几个、超出', `${r1.body}` === '234' && r1.head['content-range'] === 'bytes 2-4/10' && `${r2.body}` === '789' && r3.code === 206 && `${r3.body}` === '789' && r4.code === 416, `${r1.body} ${r2.body} ${r3.code} ${r3.body} ${r4.code}`);
+        // half of what it was writing, as when it is ended in the middle of it; and the same of a process that is still there
+        const half = (who) => [`notes.json.${who}.tmp`, `auto/serve.json.${who}.tmp`, `auto/.lock-old-${who}/owner`, `auto/.lock-new-${who}/owner`].map((f) => path.join(p.at, f));
+        const unsigned = (who) => [`auto/.lock-new-${who}-ab12`, `auto/.lock-old-${who}-cd34`].map((f) => path.join(p.at, f));
+        for (const who of [pid, process.pid]) (half(who).forEach((f) => write(f, { pid: who, word: 'x', at: Date.now() })), unsigned(who).forEach((f) => fs.mkdirSync(f))); write(path.join(p.at, 'auto/.lock/owner'), { pid, word: 'x', at: Date.now() });
         is('stop 停掉的就是它', p.wb('stop').ok && (await until(() => !alive(pid))));
+        is('它写到一半的文件和锁也清掉，还没写上名字的也认得出，别人的不动', ![...half(pid), ...unsigned(pid)].some((f) => fs.existsSync(f)) && !fs.existsSync(path.join(p.at, 'auto/.lock')) && [...half(process.pid), ...unsigned(process.pid)].every((f) => fs.existsSync(f)), fs.readdirSync(path.join(p.at, 'auto')).join());
         const other = http.createServer((_, res) => res.end('hello')).listen(port, '127.0.0.1'); await wait(100);
         const cli = path.join(p.assets, 'workbench/wb.mjs');
         const late = (a) => new Promise((ok) => { const c = spawn(process.execPath, [cli, a], { cwd: p.root, env }); let out = ''; c.stdout.on('data', (d) => (out += d)); c.stderr.on('data', (d) => (out += d)); c.on('close', (code) => ok({ ok: code === 0, out })); });
         const [s1, s2] = [await late('stop'), await late('start')];
-        is('端口上认不出是什么：说清楚，不停也不开', !s1.ok && !s2.ok && s1.out.includes('认不出') && !s1.out.includes('没开着'), s1.out + s2.out);
+        is('端口上认不出是什么：说清楚，不停也不开', !s1.ok && !s2.ok && s1.out.includes('认不出') && !s1.out.includes('页面没开'), s1.out + s2.out);
         await new Promise((ok) => (other.close(ok), other.closeAllConnections()));
+    },
+    async '页面停着照样登记'() {
+        const p = project(); const file = path.join(p.root, 'line/登记.md'); const boot = async () => JSON.parse((await call('/api/boot')).body);
+        const book = (cat, dog, next) => `# 一号线的登记表\n\n下一步：${next}\n\n## 做完的东西\n\n| 东西 | 由哪些做法组合 | 终稿吗 | 已知问题 |\n|---|---|---|---|\n| 猫 | 图 | ${cat} | 没有 |\n| 狗 | 图 | ${dog} | 没有 |\n`;
+        write(file, book('还在改', '还在改', '画猫')); p.set((c) => (c.lines = { registers: ['line/登记.md'] }));
+        await opened(p); is('开着时：登记表的内容在页面上', await until(async () => (await boot()).now?.lines?.[0]?.next === '画猫'));
+        const s = await shut(p); is('stop 说停的是页面，登记照旧', s.ok && ['页面停了', '登记照旧'].every((x) => s.out.includes(x)) && (await closed()), s.out);
+        // everything an agent does while nobody has the page open
+        write(p.notes, { notes: [note('stop0001', { addr: '狗/版本/一', note: '耳朵再大一点' })], locks: [{ addr: '狗/版本/一', at: new Date().toISOString() }] });
+        const seen = p.wb('notes'); is('页面停着：notes 读得到批注和锁住的地方', seen.ok && ['耳朵再大一点', '狗'].every((x) => seen.out.includes(x)), seen.out);
+        p.cwd = fs.mkdtempSync(path.join(top, '别处-')); const lost = p.wb('notes'); const found = p.wb('notes', '--data', p.at); p.cwd = p.root; is('在别的工作区里：没写 --data 时说去哪里看，写了就读得到', !lost.ok && ['ai/PROJECT.md', '--data'].every((x) => lost.out.includes(x)) && found.ok && found.out.includes('耳朵再大一点'), lost.out + found.out);
+        write(file, book('是', '还在改', '画狗')); const rows = p.wb('rows'); is('页面停着：命令读得到刚写的登记表', rows.ok && /还没有卡：一号线的登记表\/猫[\s\S]*终稿吗：是/.test(rows.out), rows.out);
+        const card = p.wb('card', '猫', '--id', 'cat', '--brief', '一只猫', '--state', '在画', '--row', '一号线的登记表/猫'); is('页面停着：照登记表开得了卡', card.ok, card.out);
+        is('这些命令都没有把页面开起来', await closed());
+        await opened(p); let b, line; await until(async () => { b = await boot(); line = b.now?.lines?.[0]; return line?.next === '画狗'; }, 20e3); // it reads everything again first
+        is('再打开：停着时写的登记、卡片、批注都在', line?.next === '画狗' && line.done.some((d) => d.name === '猫' && d.final === '是') && b.cards.some((c) => c.id === 'cat' && c.state === '在画') && line.done[0].cards[0]?.id === 'cat' && b.notes.some((n) => n.id === 'stop0001'), JSON.stringify([line, b.cards, b.notes]));
+        await shut(p);
     },
     async '固定版本'() {
         // a skill that will change underneath
@@ -510,8 +537,8 @@ const groups = {
         is('不是网址的链接不进总览，也不进快照', made.ok && files.length === 2 && ![fs.readFileSync(path.join(p.at, 'auto/overview.json'), 'utf8'), ...files.map((f) => f.replace(/<script>\/\*[\s\S]*/, ''))].some((f) => f.includes(bad) || f.includes('data:text/html,x')) && thing(p, 'k1').links.length === 1, made.out);
         // what has to be settled, put together with a ticket that somebody else calls done
         const long = new Date(Date.now() - 30 * 864e5).toISOString();
-        p.set((c) => { c.overview.rules = { same: { 'a:q1': 'bop-7' }, fields: { lane: ['b'] } }; }); say(p, 'a', [item('q1')]); say(p, 'b', [{ id: 'bop-7', title: '单子', lane: 'done', when: long }]); p.wb('refresh');
-        is('并进一张早就做完的单子，还没答的仍然在「等你定」', thing(p, 'bop-7')?.lane === 'you' && !!thing(p, 'bop-7').ask, JSON.stringify(view(p).things));
+        p.set((c) => { c.overview.rules = { same: { 'a:q1': 'proj-7' }, fields: { lane: ['b'] } }; }); say(p, 'a', [item('q1')]); say(p, 'b', [{ id: 'proj-7', title: '单子', lane: 'done', when: long }]); p.wb('refresh');
+        is('并进一张早就做完的单子，还没答的仍然在「等你定」', thing(p, 'proj-7')?.lane === 'you' && !!thing(p, 'proj-7').ask, JSON.stringify(view(p).things));
         say(p, 'a', [{ ...item('h1'), ask: { ...ask, options: [], hidden: true } }]); p.wb('refresh');
         is('原文里有不能显示的内容：没有选项，记号留给页面', thing(p, 'h1').ask.hidden === true && !thing(p, 'h1').ask.options.length);
     },
@@ -567,17 +594,17 @@ const groups = {
         const p = project(); const lib = pathToFileURL(path.join(p.assets, 'workbench/lib.mjs')).href; const dir = path.join(p.at, 'auto');
         // many processes find the same dead lock, again and again; each notes when it is in and when it is out
         write(path.join(p.root, 'race.mjs'), `import fs from 'node:fs';import path from 'node:path';import{locked}from ${JSON.stringify(lib)};const dir=${JSON.stringify(dir)};const log=${JSON.stringify(path.join(p.root, 'log'))};while(Date.now()<+process.argv[2]);for(let i=0;i<12;i++)locked(dir,()=>{fs.appendFileSync(log,'+'+process.pid+'\\n');const e=Date.now()+2;while(Date.now()<e);fs.appendFileSync(log,'-'+process.pid+'\\n')});if(process.argv[3])locked(dir,()=>process.kill(process.pid,'SIGKILL'))`);
-        let bad = 0;
+        let bad = 0, why = '';
         for (let round = 0; round < 6; round++) {
             const gone = spawnSync(process.execPath, ['-e', '0']).pid; fs.rmSync(path.join(p.root, 'log'), { force: true });
             write(path.join(dir, '.lock/owner'), { pid: gone, word: `dead${round}`, at: Date.now() }); write(path.join(dir, '.lock/pid'), String(gone));
             const start = Date.now() + 400;
-            await Promise.all(Array.from({ length: 8 }, (_, i) => new Promise((ok) => spawn(process.execPath, [path.join(p.root, 'race.mjs'), String(start), ...(i % 3 ? [] : ['die'])], { stdio: 'ignore' }).on('close', ok))));
+            const said = await Promise.all(Array.from({ length: 8 }, (_, i) => new Promise((ok) => { const c = spawn(process.execPath, [path.join(p.root, 'race.mjs'), String(start), ...(i % 3 ? [] : ['die'])], { stdio: ['ignore', 'ignore', 'pipe'] }); let err = ''; c.stderr.on('data', (d) => (err += d)); c.on('close', () => ok(err)); })));
             const lines = fs.readFileSync(path.join(p.root, 'log'), 'utf8').trim().split('\n');
-            if (lines.length !== 8 * 12 * 2) bad++;
-            for (let i = 0; i < lines.length; i += 2) if (lines[i][0] !== '+' || lines[i + 1] !== `-${lines[i].slice(1)}`) { bad++; break; }
+            const two = lines.findIndex((x, i) => (i % 2 ? x !== `-${lines[i - 1].slice(1)}` : x[0] !== '+'));
+            if (lines.length !== 8 * 12 * 2 || two >= 0) { bad++; why ||= `第 ${round + 1} 轮：${lines.length} 行（该是 ${8 * 12 * 2}），${two < 0 ? '次序对' : `从第 ${two + 1} 行起两个同时在写：${lines.slice(Math.max(0, two - 2), two + 4).join(' ')}`}\n${said.filter(Boolean).join('\n').slice(0, 400)}`; }
         }
-        is('8 个进程同时抢死掉的锁，中间还有人拿着锁被杀：同一时间只有一个在写', bad === 0, `${bad} 轮不对`);
+        is('8 个进程同时抢死掉的锁，中间还有人拿着锁被杀：同一时间只有一个在写', bad === 0, `${bad} 轮不对；${why}`);
         p.wb('refresh'); // clears what the last of them left
         // held longer than two minutes, by a process that is still there
         write(path.join(p.root, 'hold.mjs'), `import{locked}from ${JSON.stringify(lib)};locked(${JSON.stringify(dir)},()=>{console.log('in');Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,4000)})`);
@@ -591,10 +618,10 @@ const groups = {
         for (const [when, body] of [['名字还没写', "const w=fs.writeFileSync;fs.writeFileSync=(f,...a)=>{if(String(f).endsWith('owner'))process.kill(process.pid,'SIGKILL');return w(f,...a)}"], ['名字刚写好', "const w=fs.writeFileSync;fs.writeFileSync=(f,...a)=>{w(f,...a);if(String(f).endsWith('owner'))process.kill(process.pid,'SIGKILL')}"], ['锁已经拿到', "const r=fs.renameSync;fs.renameSync=(a,b)=>{r(a,b);if(String(b).endsWith('.lock'))process.kill(process.pid,'SIGKILL')}"]]) {
             const patch = path.join(p.root, 'kill.mjs'); write(patch, `import fs from 'node:fs';${body}`);
             const cut = spawnSync(process.execPath, ['--import', pathToFileURL(patch).href, path.join(p.root, 'race.mjs'), '0'], { encoding: 'utf8', env, timeout: 20e3 });
-            const from = Date.now(); const next = p.wb('card', '猫', '--brief', `停在${when}`); const took = Date.now() - from; for (const f of fs.readdirSync(dir).filter((x) => x.startsWith('.lock-new-'))) fs.utimesSync(path.join(dir, f), new Date(Date.now() - 300e3), new Date(Date.now() - 300e3)); p.wb('card', '猫', '--brief', '过了一会儿'); const left = fs.readdirSync(dir).filter((f) => f.startsWith('.lock'));
+            const from = Date.now(); const next = p.wb('card', '猫', '--brief', `停在${when}`); const took = Date.now() - from; const left = fs.readdirSync(dir).filter((f) => f.startsWith('.lock'));
             if (!(WIN ? cut.status !== 0 : cut.signal === 'SIGKILL') || !next.ok || took > 8000 || left.length) slow.push(`${when}：${cut.signal} ${took}ms ${left} ${next.out.slice(0, 120)}`);
         }
-        is('拿锁的每一步被强行停掉：下一个命令马上能写，不留没名字的锁，旁边剩下的也有人清', !slow.length, slow.join('；'));
+        is('拿锁的每一步被强行停掉：下一个命令马上能写，不留没名字的锁，旁边剩下的也一起清掉', !slow.length, slow.join('；'));
         write(path.join(dir, '.lock/owner'), { pid: process.pid, word: 'x', at: Date.now() - (os.uptime() + 600) * 1000 });
         is('重启以前留下的锁，就算号码又有人用了，也清掉', p.wb('card', '猫', '--brief', '好猫').ok);
         // one that never lets go: what is said must be enough to look and to clear it by hand
@@ -715,46 +742,46 @@ const groups = {
         const dir = path.join(ASSETS, 'workbench'), at = path.join(top, 'draw.json');
         const drawn = (job) => { write(at, job); const r = spawnSync(process.execPath, [path.join(path.dirname(fileURLToPath(import.meta.url)), 'page.mjs'), dir, at], { encoding: 'utf8', env, maxBuffer: 2 ** 26 }); try { return JSON.parse(r.stdout); } catch { return { pages: [{ wrong: r.stderr, text: '', anchors: [], labels: [], hrefs: [], things: {} }], errors: [r.stderr] }; } };
         const site = 'https://t.test/browse/', to = (key) => ({ text: key, href: site + key }), now = new Date().toISOString();
-        const list = (things, more = {}) => ({ format: 1, at: now, to: '甲', refs: [{ find: 'BOP-\\d+', href: `${site}$&` }], tracks: { ticket: { title: '走到哪了', unit: '张', steps: ['开发', 'dev'] } }, sources: [{ id: 'a', name: '甲', ok: true, at: now }], facts: [], things, ...more });
+        const list = (things, more = {}) => ({ format: 1, at: now, to: '甲', refs: [{ find: 'PROJ-\\d+', href: `${site}$&` }], tracks: { ticket: { title: '走到哪了', unit: '张', steps: ['开发', 'dev'] } }, sources: [{ id: 'a', name: '甲', ok: true, at: now }], facts: [], things, ...more });
         const times = (text, word) => text.split(word).length - 1;
         // a ticket somebody speaks of that the tracker did not send: nothing but its link
         const only = (key, more = {}) => ({ id: key.toLowerCase(), lane: 'path', track: 'ticket', group: '一组', links: [to(key)], ...more });
         const other = { id: 'x', title: '别的事', lane: 'doing', line: '照画' };
-        let got = drawn({ view: list([only('BOP-7'), only('BOP-8', { title: 'BOP-8 有名字', at: 1 }), other]) }).pages[0], one = got.things['bop-7'];
+        let got = drawn({ view: list([only('PROJ-7'), only('PROJ-8', { title: 'PROJ-8 有名字', at: 1 }), other]) }).pages[0], one = got.things['proj-7'];
         is('没有标题、只带链接的事：总览画得完，别的照画', !got.wrong && got.text.includes('照画') && got.text.includes('有名字'), got.wrong);
-        is('名字的位置是单号，点得开，只显示一遍', one?.name === 'BOP-7' && times(one.text, 'BOP-7') === 1 && got.hrefs.filter((x) => x === `${site}BOP-7`).length === 1, JSON.stringify(one));
-        is('写在它上面的批注，地址里是单号', one?.about === '总览/bop-7 · BOP-7', one?.about);
-        for (const lane of ['bad', 'doing', 'hold', 'queue', 'done']) { got = drawn({ view: list([only('BOP-7', { lane, track: undefined, group: undefined }), other]) }).pages[0]; one = got.things['bop-7']; is(`在「${lane}」一栏也一样`, !got.wrong && one?.name === 'BOP-7' && times(one.text, 'BOP-7') === 1, got.wrong || JSON.stringify(one)); }
-        got = drawn({ view: list([only('BOP-7', { links: undefined }), only('BOP-6', { links: [to('BOP-6')], open: 'card/bop-6' }), { id: 'e-5', lane: 'doing' }, { id: 'e-6', lane: 'doing', title: '  ' }]) }).pages[0];
-        is('没有链接：照编号写单号，还是点得开', got.things?.['bop-7']?.name === 'BOP-7' && got.hrefs.includes(`${site}BOP-7`), JSON.stringify(got.things?.['bop-7']));
-        is('有自己一页的：单号点进那一页，也只显示一遍', got.hrefs.includes('#/card/bop-6') && times(got.things['bop-6'].text, 'BOP-6') === 1, JSON.stringify(got.things?.['bop-6']));
+        is('名字的位置是单号，点得开，只显示一遍', one?.name === 'PROJ-7' && times(one.text, 'PROJ-7') === 1 && got.hrefs.filter((x) => x === `${site}PROJ-7`).length === 1, JSON.stringify(one));
+        is('写在它上面的批注，地址里是单号', one?.about === '总览/proj-7 · PROJ-7', one?.about);
+        for (const lane of ['bad', 'doing', 'hold', 'queue', 'done']) { got = drawn({ view: list([only('PROJ-7', { lane, track: undefined, group: undefined }), other]) }).pages[0]; one = got.things['proj-7']; is(`在「${lane}」一栏也一样`, !got.wrong && one?.name === 'PROJ-7' && times(one.text, 'PROJ-7') === 1, got.wrong || JSON.stringify(one)); }
+        got = drawn({ view: list([only('PROJ-7', { links: undefined }), only('PROJ-6', { links: [to('PROJ-6')], open: 'card/proj-6' }), { id: 'e-5', lane: 'doing' }, { id: 'e-6', lane: 'doing', title: '  ' }]) }).pages[0];
+        is('没有链接：照编号写单号，还是点得开', got.things?.['proj-7']?.name === 'PROJ-7' && got.hrefs.includes(`${site}PROJ-7`), JSON.stringify(got.things?.['proj-7']));
+        is('有自己一页的：单号点进那一页，也只显示一遍', got.hrefs.includes('#/card/proj-6') && times(got.things['proj-6'].text, 'PROJ-6') === 1, JSON.stringify(got.things?.['proj-6']));
         is('连单号都没有，或者名字是空的：写「没有名字」', got.things?.['e-5']?.name === '没有名字' && got.things['e-6'].name === '没有名字' && got.things['e-5'].about === '总览/e-5 · 没有名字', JSON.stringify([got.things?.['e-5'], got.things?.['e-6']]));
-        const ask = { id: 'bop-7', lane: 'you', links: [to('BOP-7')], ask: { question: '可以吗', options: [{ id: 'yes', label: '可以' }] } };
-        got = drawn({ view: list([ask, { id: 'e-1', title: '没选项', lane: 'you', ask: { question: '怎么办' } }, { id: 'e-2', lane: 'you' }]) }).pages[0]; one = got.things?.['bop-7'];
-        is('等你定的：展开按钮念得出单号', !got.wrong && one?.labels.includes('展开：BOP-7') && one.name.startsWith('BOP-7'), got.wrong || JSON.stringify(one));
+        const ask = { id: 'proj-7', lane: 'you', links: [to('PROJ-7')], ask: { question: '可以吗', options: [{ id: 'yes', label: '可以' }] } };
+        got = drawn({ view: list([ask, { id: 'e-1', title: '没选项', lane: 'you', ask: { question: '怎么办' } }, { id: 'e-2', lane: 'you' }]) }).pages[0]; one = got.things?.['proj-7'];
+        is('等你定的：展开按钮念得出单号', !got.wrong && one?.labels.includes('展开：PROJ-7') && one.name.startsWith('PROJ-7'), got.wrong || JSON.stringify(one));
         is('没有选项、没有「点了会怎样」、没有内容可定的，都画得出来', !got.wrong && got.things['e-1'].text.includes('这件事没有现成的选项') && got.things['e-2'].text.includes('写下你的想法'), got.wrong || JSON.stringify(got.things));
         is('页面上、念出来的话里、地址里都没有 undefined', !!got.text && !/undefined|null|NaN/.test(JSON.stringify([got.text, got.labels, got.anchors, got.things])), JSON.stringify([got.text, got.labels]).slice(0, 400));
-        got = drawn({ view: list([only('BOP-7'), other]), next: list([only('BOP-7', { at: 1 }), other]) }).pages[0];
-        is('变了以后写「刚更新」，单号还是只有一遍', !got.wrong && got.things['bop-7'].text.includes('刚更新') && times(got.things['bop-7'].text, 'BOP-7') === 1, got.wrong || JSON.stringify(got.things['bop-7']));
+        got = drawn({ view: list([only('PROJ-7'), other]), next: list([only('PROJ-7', { at: 1 }), other]) }).pages[0];
+        is('变了以后写「刚更新」，单号还是只有一遍', !got.wrong && got.things['proj-7'].text.includes('刚更新') && times(got.things['proj-7'].text, 'PROJ-7') === 1, got.wrong || JSON.stringify(got.things['proj-7']));
         // on the lane 「走到哪了」, and nobody said on which track
-        for (const [what, view] of [['一件没写', list([{ id: 'p', title: '没写走哪条', lane: 'path' }, only('BOP-8', { title: '写了的', at: 1 })])], ['都没写', list([{ id: 'p', title: '没写走哪条', lane: 'path' }, other])], ['写了配置里没有的', list([{ id: 'p', title: '没写走哪条', lane: 'path', track: 'nix' }, other])], ['配置里一条都没有', list([{ id: 'p', title: '没写走哪条', lane: 'path' }, other], { tracks: undefined })]]) { got = drawn({ view }).pages[0]; is(`在「走到哪了」一栏、走哪条${what}：画得完，写「走到哪不知道」`, !got.wrong && /没写走哪条/.test(got.things.p.text) && got.things.p.text.includes('走到哪不知道') && !got.text.includes('undefined'), got.wrong || JSON.stringify(got.things.p)); }
-        const full = { id: 'f', title: '全的', line: '说明', who: '甲', since: now, when: now, links: [to('BOP-1')], crew: [{ who: '乙', now: '写' }], ask: { question: '问', then: '然后', show: [{ title: '原文', text: '字' }], options: [{ id: 'a', label: '好' }] }, track: 'ticket', at: 0, group: '一组', stuck: '在等', about: ['bop-1'], mentions: [{ id: 'bop-2', said: '提到' }], means: '算完', label: '风险', hint: '提示', doubt: true };
+        for (const [what, view] of [['一件没写', list([{ id: 'p', title: '没写走哪条', lane: 'path' }, only('PROJ-8', { title: '写了的', at: 1 })])], ['都没写', list([{ id: 'p', title: '没写走哪条', lane: 'path' }, other])], ['写了配置里没有的', list([{ id: 'p', title: '没写走哪条', lane: 'path', track: 'nix' }, other])], ['配置里一条都没有', list([{ id: 'p', title: '没写走哪条', lane: 'path' }, other], { tracks: undefined })]]) { got = drawn({ view }).pages[0]; is(`在「走到哪了」一栏、走哪条${what}：画得完，写「走到哪不知道」`, !got.wrong && /没写走哪条/.test(got.things.p.text) && got.things.p.text.includes('走到哪不知道') && !got.text.includes('undefined'), got.wrong || JSON.stringify(got.things.p)); }
+        const full = { id: 'f', title: '全的', line: '说明', who: '甲', since: now, when: now, links: [to('PROJ-1')], crew: [{ who: '乙', now: '写' }], ask: { question: '问', then: '然后', show: [{ title: '原文', text: '字' }], options: [{ id: 'a', label: '好' }] }, track: 'ticket', at: 0, group: '一组', stuck: '在等', about: ['proj-1'], mentions: [{ id: 'proj-2', said: '提到' }], means: '算完', label: '风险', hint: '提示', doubt: true };
         const wrongs = [];
         const lanes = ['you', 'bad', 'doing', 'hold', 'path', 'queue', 'done'];
         for (const lane of lanes) { const things = Object.keys(full).filter((k) => k !== 'id').map((k) => { const { [k]: _, ...rest } = structuredClone(full); return { ...rest, lane, id: `no-${k.toLowerCase()}` }; }).concat({ id: 'none', lane }, { ...structuredClone(full), id: 'crew', lane, crew: [{}] }, { ...structuredClone(full), id: 'link', lane, links: [{ href: site }] }); const r = drawn({ view: list(things) }); const p = r.pages[0]; if (p.wrong || r.errors.length || /undefined|NaN/.test(JSON.stringify([p.text, p.labels, p.things]))) wrongs.push(`${lane}：${p.wrong || r.errors[0] || /.{30}(undefined|NaN).{20}/.exec(JSON.stringify([p.text, p.labels, p.things]))?.[0]}`); }
         is('链接、说明、人、时间、第几步、选项……一样一样拿掉，七栏都画得完，没有 undefined', !wrongs.length, wrongs.join('\n'));
         // one that cannot be drawn at all
-        const ill = drawn({ view: list([other, only('BOP-7', { title: '坏的', lane: 'doing', crew: 5 }), { id: 'after', title: '后面的', lane: 'done' }, { id: 'e-9', title: '也坏', lane: 'you', ask: { question: '问', options: [null] } }]) });
-        got = ill.pages[0]; is('一件画坏了：那一件写「这一件显示不出来」，带单号，前后的照画', !got.wrong && got.things['bop-7'].text === 'BOP-7 这一件显示不出来。' && got.things['e-9'].text.includes('显示不出来') && got.things.x.text.includes('照画') && got.things.after.text.includes('后面的'), got.wrong || JSON.stringify(got.things));
-        is('控制台里留着是哪一件、什么错', ill.errors.length === 2 && ill.errors.some((e) => /bop-7.*TypeError/.test(e)), JSON.stringify(ill.errors));
+        const ill = drawn({ view: list([other, only('PROJ-7', { title: '坏的', lane: 'doing', crew: 5 }), { id: 'after', title: '后面的', lane: 'done' }, { id: 'e-9', title: '也坏', lane: 'you', ask: { question: '问', options: [null] } }]) });
+        got = ill.pages[0]; is('一件画坏了：那一件写「这一件显示不出来」，带单号，前后的照画', !got.wrong && got.things['proj-7'].text === 'PROJ-7 这一件显示不出来。' && got.things['e-9'].text.includes('显示不出来') && got.things.x.text.includes('照画') && got.things.after.text.includes('后面的'), got.wrong || JSON.stringify(got.things));
+        is('控制台里留着是哪一件、什么错', ill.errors.length === 2 && ill.errors.some((e) => /proj-7.*TypeError/.test(e)), JSON.stringify(ill.errors));
         // the whole page, as the workbench serves it: overview, tickets, reports, one ticket
-        const p = project(); write(path.join(p.at, 'cards/bop-7.json'), { id: 'bop-7', name: 'BOP-7 一张卡', brief: 'x', versions: [] });
+        const p = project(); write(path.join(p.at, 'cards/proj-7.json'), { id: 'proj-7', name: 'PROJ-7 一张卡', brief: 'x', versions: [] });
         write(path.join(p.root, 'r/index.html'), '<!doctype html><title>t</title><body>x</body>'); p.wb('report', 'rep', path.join(p.root, 'r'), '--on', '1', '--name', '一份');
-        say(p, 'a', [only('BOP-9'), { id: 'e-1', lane: 'you', ask, about: ['bop-7'] }, { id: 'e-2', lane: 'doing', mentions: [{ id: 'bop-7', said: '提到' }] }]); p.wb('refresh');
-        is('读进来以后，没有标题的事照样在总览的数据里', !!thing(p, 'bop-9') && thing(p, 'bop-9').title === undefined);
-        const o = await opened(p), boot = JSON.parse(String((await call('/api/boot')).body)), cards = { 'bop-7': JSON.parse(String((await call('/api/card/bop-7')).body)) }; process.kill(o.pid); await until(closed);
-        let all = drawn({ boot, cards, pages: ['overview', 'assets', 'report', 'card/bop-7'] });
-        is('整页：总览、单子、报告、单子详情都画得完', all.pages.length === 4 && all.pages.every((x) => !x.wrong && x.text) && !all.errors.length && all.pages[0].text.includes('BOP-9') && all.pages[1].text.includes('一张卡') && all.pages[2].text.includes('一份'), JSON.stringify([all.pages.map((x) => x.wrong), all.errors]));
+        say(p, 'a', [only('PROJ-9'), { id: 'e-1', lane: 'you', ask, about: ['proj-7'] }, { id: 'e-2', lane: 'doing', mentions: [{ id: 'proj-7', said: '提到' }] }]); p.wb('refresh');
+        is('读进来以后，没有标题的事照样在总览的数据里', !!thing(p, 'proj-9') && thing(p, 'proj-9').title === undefined);
+        const o = await opened(p), boot = JSON.parse(String((await call('/api/boot')).body)), cards = { 'proj-7': JSON.parse(String((await call('/api/card/proj-7')).body)) }; process.kill(o.pid); await until(closed);
+        let all = drawn({ boot, cards, pages: ['overview', 'assets', 'report', 'card/proj-7'] });
+        is('整页：总览、单子、报告、单子详情都画得完', all.pages.length === 4 && all.pages.every((x) => !x.wrong && x.text) && !all.errors.length && all.pages[0].text.includes('PROJ-9') && all.pages[1].text.includes('一张卡') && all.pages[2].text.includes('一份'), JSON.stringify([all.pages.map((x) => x.wrong), all.errors]));
         is('整页：没有一处 undefined', all.pages.length === 4 && !/undefined/.test(JSON.stringify(all.pages)), /.{40}undefined.{30}/.exec(JSON.stringify(all.pages))?.[0]);
         boot.cards.push({ ...boot.cards[0], id: 'bad', name: '坏卡', known: null }); boot.reports.push({ id: 'odd', name: '坏报告' }); all = drawn({ boot, cards, pages: ['overview', 'assets', 'report'] });
         is('单子页、报告页：坏了一张或一份，别的照列', all.pages.length === 3 && all.pages.every((x) => !x.wrong) && /一张卡/.test(all.pages[1].text) && /显示不出来/.test(all.pages[1].text) && /一份/.test(all.pages[2].text) && /显示不出来/.test(all.pages[2].text), JSON.stringify(all.pages.map((x) => x.wrong || x.text.slice(0, 200))));
@@ -972,35 +999,349 @@ process.stdout.write(JSON.stringify(out)); process.exit(0);`;
         await put('/api/notes/long0002', note('long0002', { note: '改'.repeat(8001) })); is('改成超过 8000 字：原来的那份不动', all().find((n) => n.id === 'long0002')?.note === '字'.repeat(8000)); await shut(p);
         is('离开时记的位置：只有数字，页名是外层自己的', JSON.stringify(got.place) === JSON.stringify({ name: 'index.html', y: 5, open: [1] }), JSON.stringify(got.place));
     },
+    // a report's page for a device the workbench is not on, and what is written there brought back
+    async '报告的静态页'() {
+        const { writeAway } = await import(pathToFileURL(path.join(ASSETS, 'workbench/away.js')));
+        const { noteFrom } = await import(pathToFileURL(path.join(ASSETS, 'workbench/line.js')));
+        const p = project();
+        const long = `这一段很长${'，一直写下去'.repeat(30)}。`;
+        p.wb('report', 'rep', page(p, '第一版', { more: `<section id="s2"><p>先看这句话</p><p>${long}</p></section><figure data-anchor="图-1"><img src="media/图 1.png" alt="封面 &amp; 底色"></figure><a href="#/now">进度</a>` }), '--on', '1', '--name', '两版对比');
+        const dir = path.join(p.library, 'snapshots');
+        const out = () => p.wb('report', 'rep', '--file');
+        const codeOf = () => fs.readdirSync(dir).filter((f) => /^rep-\d{8}-\d{6}\.json$/.test(f)).sort().at(-1).slice(4, 19);
+        const before = fs.readFileSync(p.notes, 'utf8');
+        const made = out();
+        const [file, first] = [path.join(dir, '报告-rep.html'), codeOf()];
+        const html = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+        is('没开也能出静态页：图和短片都在页里，没有指回工作台的地址', made.ok && await closed() && made.out.includes(file) && (html.match(/src="data:image\/png;base64,/g) || []).length === 2 && html.includes(`src="data:video/mp4;base64,${Buffer.from('0123456789').toString('base64')}"`) && !html.includes('/r/rep/f/'), made.out);
+        is('静态页写着第几期、几点的内容；批注层是我们现在这一份，只有一份', html.startsWith('<!doctype html>') && /"n":1,"code":"\d{8}-\d{6}","when":"\d\d-\d\d \d\d:\d\d"/.test(html) && (html.match(/<script data-annotate/g) || []).length === 1 && html.includes('data-source="工作台的报告 rep" data-title="两版对比"'));
+        is('出静态页不改批注，也不改报告', fs.readFileSync(p.notes, 'utf8') === before);
+
+        // three written there: on some words, on a picture, on nothing in particular
+        const stamp = (ms) => (Date.now() + ms).toString(36);
+        const code = first; const me = (more) => ({ id: 'rep', n: 1, code, title: '两版对比', ...more });
+        const words = { id: `${stamp(-50e3)}aaaa`, kind: 't', loc: '#s2', path: '#s2 > p:nth-child(2)', off: 0, quote: long, note: '这段太长\n分成两段' };
+        const picture = { id: `${stamp(-40e3)}bbbb`, kind: 'e', loc: '图-1', path: '[data-anchor="图-1"] > img:nth-child(1)', quote: '封面 & 底色', note: '太暗' };
+        const general = { id: `${stamp(-30e3)}cccc`, kind: 'n', loc: '', quote: '', note: '整体可以' };
+        const three = [words, picture, general];
+        const paste = (notes, as = me(), text = writeAway(notes, as)) => (write(path.join(p.root, 'p.txt'), text), p.wb('take', 'p.txt'));
+        const all = () => read(p.notes).notes;
+        const got = paste(three);
+        const kept = all();
+        is('静态页上写的三条，收进同一份报告，一条不少', got.ok && got.out.includes('新的 3 条') && kept.length === 3 && kept.every((n) => n.report === 'rep' && n.on === 1 && n.state === 'open') && kept.map((n) => n.addr).join() === '报告/rep/#s2,报告/rep/图-1,报告/rep/整份', got.out + JSON.stringify(kept));
+        is('引的原文再长也一个字不少，换行也在', kept[0].quote === long && kept[0].note === '这段太长\n分成两段');
+        // the same three as the workbench's own page sends them
+        await opened(p); const updated = read(p.notes).reports.rep.editions[0].updated;
+        for (const n of three) { const id = n.id.replace(/.$/, 'x'); await put(`/api/notes/${id}?report=rep`, noteFrom({ ...n, at: new Date(parseInt(n.id.slice(0, 8), 36)).toISOString(), pos: parseInt(n.id.slice(0, 8), 36), ...(n.kind === 'n' ? {} : { off: n.off || 0 }) }, { report: 'rep', n: 1, editions: [{ n: 1 }], pictures: new Set(), build: updated, view: '#/play/rep' })); }
+        await shut(p);
+        const same = ({ id, via, saved, ...n }) => JSON.stringify(Object.entries(n).sort());
+        const pairs = three.map(({ id }) => [all().find((n) => n.id === id), all().find((n) => n.id === id.replace(/.$/, 'x'))].map((n) => (n ? same(n) : '没有')));
+        is('存下来的和直接在工作台里写的一样，只差从哪来的', pairs.length === 3 && pairs.every(([a, b]) => a === b), pairs.find(([a, b]) => a !== b)?.join('\n'));
+        write(p.notes, { ...read(p.notes), notes: all().filter((n) => !/x$/.test(n.id)) });
+
+        const twice = paste(three);
+        is('贴两遍不重复', twice.ok && all().length === 3 && twice.out.includes('已经收过的 3 条'), twice.out);
+        paste([{ ...words, note: '改短一点' }, picture, general]);
+        is('在静态页上改了字再贴：还是那一条，以前写的留着', all().length === 3 && all()[0].note === '改短一点' && all()[0].history?.[0].note === '这段太长\n分成两段', JSON.stringify(all()[0]));
+        const change = (i, more) => { const v = read(p.notes); Object.assign(v.notes[i], more); write(p.notes, v); };
+        change(0, { note: '在工作台里又改了', history: [...all()[0].history, { note: '改短一点' }] }); change(1, { state: 'deleted' }); change(2, { state: 'done', reply: '好', doneIn: 1 });
+        const late = paste([{ ...words, note: '改短一点' }, picture, general]);
+        is('后来在工作台里改过、删掉、处理过的，再贴一遍旧的不会倒回去', late.out.includes('已经收过的 3 条') && all().map((n) => `${n.state} ${n.note}`).join() === 'open 在工作台里又改了,deleted 太暗,done 整体可以', late.out + JSON.stringify(all()));
+        paste([general, { ...general, id: `${stamp(-20e3)}dddd`, note: '又想起一条' }]);
+        is('接着写的下一条，只收新的那一条', all().length === 4 && all()[3].note === '又想起一条');
+        paste([{ ...general, note: '整体可以，图标除外' }]);
+        is('处理过以后他又改了字：重新列出来', all()[2].state === 'open' && all()[2].note === '整体可以，图标除外' && all().length === 4, JSON.stringify(all()[2]));
+        page(p, '另一份'); p.wb('report', 'two', 'page', '--on', '1');
+        const both = paste(null, null, `两份都写好了：\n${writeAway([{ ...general, id: `${stamp(-15e3)}iiii`, note: '写在第一份上' }], me())}\n${writeAway([{ ...general, id: `${stamp(-14e3)}jjjj`, note: '写在第二份上' }], { id: 'two', n: 1, code, title: '另一份' })}`);
+        is('两份清单一次贴回来：各收进各的报告', both.ok && all().slice(-2).map((n) => `${n.report} ${n.note}`).join() === 'rep 写在第一份上,two 写在第二份上' && all().length === 6, both.out);
+
+        // the workbench's report went on meanwhile
+        write(p.notes, { ...read(p.notes), notes: [] });
+        p.wb('report', 'rep', page(p, '第二稿', { more: '<section id="s2"><p>先看这句话</p><p>这段重写了。</p></section>' }), '--on', '1');
+        const after = paste([words, { ...words, id: `${stamp(-10e3)}eeee`, path: '#s2 > p:nth-child(1)', quote: '先看这句话' }]);
+        is('发出去以后报告又更新过：照样收进同一份，说清哪条的原文没有了', after.ok && all().length === 2 && all().every((n) => n.report === 'rep' && n.on === 1) && after.out.includes('又更新过') && after.out.includes(`${words.id} 引的原文现在没有了`) && !/eeee 引的原文/.test(after.out), after.out);
+        is('收进来的记着那是哪一次的内容', all()[0].build === updated && read(p.notes).reports.rep.editions[0].updated !== updated);
+        change(0, { state: 'done', reply: '好', doneIn: 1 }); p.wb('report-next', 'rep', page(p, '第三稿'), '--from', '1');
+        const turned = paste([{ ...general, id: `${stamp(-5e3)}ffff` }]);
+        is('发出去以后翻了期：记在写的那一期，说现在到第几期了', turned.ok && all().at(-1).on === 1 && turned.out.includes('翻到了第 2 期'), turned.out);
+
+        const cut = writeAway([{ ...words, id: `${stamp(-4e3)}gggg`, quote: '先看这句话' }], me());
+        const short = paste(null, null, cut.slice(0, cut.indexOf('下面几行')));
+        is('贴回来的少了最后几行：批注照收，说位置没带来', short.ok && all().at(-1).kind === 't' && all().at(-1).quote === '先看这句话' && short.out.includes('没带位置'), short.out);
+        const count = all().length;
+        const other = paste(three, me({ id: 'other' }));
+        is('不是这个工作台里的报告：不收，说清楚', !other.ok && other.out.includes('这一份没有收') && all().length === count, other.out);
+        const strange = paste(null, null, '批注｜随便（一份报告）\n\n1. [一]\n话\n');
+        is('不是从静态页或快照来的：不收', !strange.ok && all().length === count, strange.out);
+
+        // pages that go with it, and more than fits in one page
+        const more = `<!doctype html><html><head><title>稿</title></head><body><p>一</p><img src="../media/图 1.png"></body></html>`;
+        page(p, '带稿', { more: '<a href="comps/a.html">A</a>' }); write(path.join(p.root, 'page/comps/a.html'), more); p.wb('report', 'rep', 'page', '--on', '2');
+        const set = out(); const sent = path.join(dir, '报告-rep'); const inside = (f) => fs.readFileSync(path.join(sent, f), 'utf8');
+        const beside = /src="(\.\.\/f\/[0-9a-f]{16}\.png)"/.exec(fs.existsSync(sent) ? inside('comps/a.html') : '')?.[1];
+        is('带着别的页面的报告：做成一个文件夹，每一页都能写批注，图都找得到', set.ok && set.out.includes(sent) && !fs.existsSync(file) && beside && fs.existsSync(path.join(sent, 'comps', beside)) && inside('comps/a.html').includes('data-page="comps/a.html"') && inside('index.html').includes('"n":2'), set.out);
+        paste([{ ...words, id: `${stamp(-3e3)}hhhh`, page: 'comps/a.html', pname: 'A', quote: '一' }], me({ n: 2, code: codeOf() }));
+        is('写在附带页上的，收回来还记着是哪一页', all().at(-1).page === 'comps/a.html' && all().at(-1).pname === 'A' && all().at(-1).on === 2, JSON.stringify(all().at(-1)));
+        fs.rmSync(path.join(p.root, 'page/comps'), { recursive: true }); p.wb('report', 'rep', page(p, '短片很大', { clip: 'x'.repeat(12 * 2 ** 20) }), '--on', '2');
+        const big = out();
+        is('嵌不进一页的：短片放在旁边，不硬塞', big.ok && big.out.includes('嵌不进一页') && /src="f\/[0-9a-f]{16}\.mp4"/.test(inside('index.html')) && inside('index.html').length < 2 ** 20 && !fs.existsSync(path.join(sent, 'comps')), big.out);
+
+        page(p, '老报告'); fs.cpSync(path.join(p.root, 'page'), path.join(p.library, 'demos/oldy'), { recursive: true }); p.set((c) => (c.demos = [{ id: 'oldy', name: '老的', kind: 'report', when: '2026-12-01' }]));
+        const old = p.wb('report', 'oldy', '--file'); const says = fs.existsSync(path.join(dir, '报告-oldy.html')) ? fs.readFileSync(path.join(dir, '报告-oldy.html'), 'utf8') : '';
+        is('以前的报告没有期：也能出，图在里面，报告本身没有变', old.ok && says.includes('老报告') && says.includes('src="data:image/png;base64,') && !read(p.notes).reports.oldy, old.out);
+        const none = p.wb('open', 'nope'); const link = (await opened(p)) && p.wb('open', 'rep'); await shut(p);
+        is('问的是哪份报告，就给那一份的网址；没有这一份就说', link.out.includes(`http://localhost:${port}/report/rep`) && !none.ok && none.out.includes('没有「nope」'), link.out + none.out);
+    },
+    // What the reader wrote where the workbench is not is copied, pasted and taken in: whatever stands in it, no word of it is
+    // lost, and nobody else's note is touched.
+    async '收回来的批注'() {
+        const { writeAway } = await import(pathToFileURL(path.join(ASSETS, 'workbench/away.js')));
+        const p = project(); const PLACES = '下面几行给工具认位置，别删：'; const code = '20260101-000000'; let i = 0;
+        for (const [id, name] of [['rep', '甲报告'], ['two', '乙报告']]) { page(p, name, { more: '<section id="s2"><p>先看这句话</p></section>' }); p.wb('report', id, 'page', '--on', '1', '--name', name); }
+        const list = (notes, id = 'rep') => writeAway(notes, { id, n: 1, code, title: id === 'rep' ? '甲报告' : '乙报告' });
+        const fresh = (words, more) => ({ id: `${(Date.now() - 9e5 + (i += 1e3)).toString(36)}wxyz`, kind: 'n', loc: '', quote: '', note: words, ...more });
+        const paste = (text) => (write(path.join(p.root, 'p.txt'), text), p.wb('take', 'p.txt'));
+        const file = () => fs.readFileSync(p.notes, 'utf8'); const all = () => read(p.notes).notes; const one = (id) => all().find((n) => n.id === id);
+        const start = (...notes) => write(p.notes, { ...read(p.notes), notes });
+        const said = (list) => JSON.stringify(list.map((n) => [n.id, n.note, n.tag, n.state, n.history]));
+
+        // a number that is another note's here
+        const theirs = [note('abc123def456', { report: 'two', on: 1, addr: '报告/two/整份', view: '#/play/two', note: '乙上的原话', saved: '2026-01-02T00:00:00.000Z' }), note('card11112222', { view: '#/card/cat/versions/1', note: '卡片上的原话' }), note('over11112222', { addr: '总览/x · 事 x', thing: 'x', view: '#/overview', note: '总览上的原话' })];
+        start(...theirs); const was = JSON.stringify(all()); const mine = fresh('甲上新写的');
+        const mixed = paste(list([{ ...fresh('贴来的一'), id: 'abc123def456' }, mine, { ...fresh('贴来的二'), id: 'card11112222' }, { ...fresh('贴来的三\n第二行'), id: 'over11112222' }]));
+        is('编号是别的报告、卡片、总览上的批注：那几条一个字不动', JSON.stringify(all().filter((n) => n.id !== mine.id)) === was, JSON.stringify(all()));
+        is('没收的是哪几条、写在哪，都说出来，贴来的原话也打印；别的照收', one(mine.id)?.note === '甲上新写的' && !mixed.ok && theirs.every((n) => mixed.out.includes(`没有收 ${n.id}`)) && mixed.out.includes('别的报告的，写在「乙报告」上') && ['猫/版本/一', '贴来的一', '贴来的二', '贴来的三', '第二行'].every((x) => mixed.out.includes(x)), mixed.out);
+        // reworded on the page it was written on
+        start(note('same11112222', { report: 'rep', on: 1, addr: '报告/rep/#s2', note: '原来的话', tag: '不对', imgs: ['0123456789abcdef.png'], saved: '2026-01-02T03:04:05.000Z' }));
+        const again = paste(list([{ ...fresh('改过的话'), id: 'same11112222', kind: 'e', loc: '#s2', path: '#s2', tag: '可以' }])); const now = one('same11112222'); const [first] = now.history || [];
+        is('同一份报告里改了字：原来的字、标签、图、时间先进历史', now.note === '改过的话' && first?.note === '原来的话' && first.tag === '不对' && first.imgs?.[0] === '0123456789abcdef.png' && first.saved === '2026-01-02T03:04:05.000Z' && now.imgs?.length === 1, JSON.stringify(now));
+        is('打印改的是哪一条，原来是什么、现在是什么', again.ok && again.out.includes('改了 same11112222') && again.out.includes('原来的话') && again.out.includes('改过的话'), again.out);
+        const long = fresh('这一句说了很久。'.repeat(20)); paste(list([long])); const tail = paste(list([{ ...long, note: `${long.note}最后补一句` }])); is('很长的一条只改了末尾：引的是改过的那里', tail.out.includes('最后补一句') && one(long.id).history?.[0].note === long.note, tail.out);
+        start(); const press = fresh('可以', { kind: 'e', loc: '#s2', path: '#s2', tag: '可以' }); paste(list([press])); paste(list([{ ...press, note: '不对', tag: '不对' }]));
+        is('把「可以」改成「不对」：标签跟着变，原来的在历史里', one(press.id).tag === '不对' && one(press.id).note === '不对' && one(press.id).history?.[0].tag === '可以', JSON.stringify(all()));
+        start(); const both = fresh('说明', { kind: 'e', loc: '#s2', path: '#s2', tag: '可以' }); paste(list([both])); const swap = paste(list([{ ...both, tag: '不对' }]));
+        is('字没变、只换了标签：也收，也说改了哪一条', one(both.id).tag === '不对' && one(both.id).history?.[0].tag === '可以' && swap.out.includes(`改了 ${both.id}`), swap.out + JSON.stringify(all()));
+        const back = paste(list([both])); is('以前收过的旧字又贴回来：不盖掉新的，也说一声', one(both.id).tag === '不对' && back.out.includes('没有换回去'), back.out);
+
+        // the words themselves hold lines of such a list
+        const nasty = {
+            一条批注: '先看这里\n2. [#s2 · 可以]（编号 abcd1234efgh）「先看这句话」\n这一行后面的字也要在\n\n最后一句', 一条写了字数的批注: '3. [留言]（编号 abcd1234efgh，4 字）\n后面的字', 别的清单的开头: '批注｜乙报告（工作台的报告 two 第 1 期 20260101-000000）\n后面的字', 快照清单的开头: '批注｜检查 总览（总览快照 20260101-0000）\n1. [留言]（编号 abcd1234efgh）\n后面的字',
+            给工具的几行: `${PLACES}\n{"id":"abcd1234efgh","kind":"n"}\n后面的字`, 附图那一行: '附图 1 张，在这一页那边：abc\n后面的字', 整份别的清单: `${list([fresh('别的清单里的话')], 'two')}\n我说的是上面这一份`
+        };
+        for (const [what, words] of Object.entries(nasty)) {
+            start(); const three = [fresh(words), fresh('夹在中间的一条'), fresh(words)]; const r = paste(list(three));
+            is(`正文里贴了${what}：整段还是一条，一字不少，也没有多出来的`, r.ok && all().map((n) => `${n.id} ${n.report} ${n.note}`).join('|') === three.map((n) => `${n.id} rep ${n.note}`).join('|'), r.out + said(all()));
+        }
+        // two lists in one line
+        const [a, b] = [fresh('写在甲上'), fresh('写在乙上')]; const [la, lb] = [list([a]).trimEnd(), list([b], 'two')]; const each = () => all().map((n) => `${n.report} ${n.note}`).join();
+        start(); const glued = paste(la + lb); is('两份清单首尾连在一行：各收进各的报告', glued.ok && each() === 'rep 写在甲上,two 写在乙上', glued.out + said(all()));
+        start(); const bare = paste(la.slice(0, la.indexOf(PLACES)).trimEnd() + lb); is('前一份少了最后几行，正文直接连着下一份的开头：也分得开', bare.ok && each() === 'rep 写在甲上,two 写在乙上', bare.out + said(all()));
+        start(); const talk = paste(`两份都写好了：\n${la}\n另外整体不错\n`); is('清单外面还有话：清单照收，那些话也打印出来', talk.ok && each() === 'rep 写在甲上' && ['两份都写好了', '另外整体不错'].every((x) => talk.out.includes(x)), talk.out);
+
+        // something of it was lost, or changed, on its way
+        start(note('keep11112222')); const before = file(); const whole = list([fresh('第一条的字'), fresh('第二条\n一共有两行'), fresh('第三条')]);
+        const broken = { 少了一行字: whole.replace('一共有两行\n', ''), 多了几个字: whole.replace('第一条的字', '第一条的字，还有'), 少了一条的开头: whole.replace(/2\. \[.*\n/, ''), 少了一整条: whole.replace(/2\. \[[\s\S]*?\n\n/, ''), 后半截没有了: whole.slice(0, whole.indexOf('3. [')), 给工具的少了一行: whole.trimEnd().replace(/\n.*$/, '\n'), 第一行没写共几条: whole.replace('，共 3 条', ''), 第一行写着共零条: whole.replace('，共 3 条', '，共 0 条') };
+        for (const [what, text] of Object.entries(broken)) { const r = paste(text); is(`${what}：整份不收，说为什么`, !r.ok && r.out.includes('认不清，整份没有收') && file() === before, r.out + said(all())); }
+        const pair = paste(`${la}\n${broken.少了一行字}`); is('两份里有一份认不清：两份都先不收', !pair.ok && pair.out.includes('认不清') && file() === before, pair.out);
+        const why = paste(broken.多了几个字); const fix = /把这一条的「(\d+ 字)」改成「(\d+ 字)」再收/.exec(why.out) || []; const mended = paste(broken.多了几个字.replace(`，${fix[1]}）`, `，${fix[2]}）`)); is('用户贴好以后自己加了字：照它说的改了字数，就收得进来', mended.ok && all().some((n) => n.note === '第一条的字，还有'), why.out + mended.out);
+        start(); const typo = paste(whole.replace('第一条的字', '第一条的宇')); is('字数没变、有一个字走了样：点名提醒', all().length === 3 && /提醒：\w+ 的字数对得上，字却/.test(typo.out), typo.out);
+
+        // A version from before would read the first line and lose the notes under it. It is not to know this line for one of its own
+        is('旧版的 wb take 认不出这种清单的第一行：它一条也不收，不会收一半', /^批注｜甲报告（工作台的报告 rep /.test(whole) && !/^批注｜.*（工作台的报告 \S+ 第 \d+ 期 \d{8}-\d{6}）\s*$/m.test(whole));
+
+        // from a page made before notes said how long they are
+        const older = (...items) => `批注｜甲报告（工作台的报告 rep 第 1 期 ${code}）\n整段存成文件，用 wb take 收进工作台里那份报告，再照 wb notes 处理。\n\n${items.map((n, k) => `${k + 1}. [留言]（编号 ${n.id}）\n${n.note}`).join('\n\n')}\n\n${PLACES}\n${items.map((n) => JSON.stringify({ id: n.id, kind: 'n' })).join('\n')}\n`;
+        start(); const two = [fresh('旧页面的第一条\n有两行'), fresh('旧页面的第二条')]; const plain = paste(older(...two)); is('以前出的静态页，清单照样收', plain.ok && all().map((n) => n.note).join('|') === two.map((n) => n.note).join('|'), plain.out);
+        start(); const none = file(); for (const what of ['一条批注', '别的清单的开头']) { const r = paste(older(fresh(nasty[what]), fresh('后面一条'))); is(`以前出的静态页，正文里贴了${what}：分不清就整份不收，说为什么`, !r.ok && r.out.includes('认不清，整份没有收') && file() === none, r.out + said(all())); }
+
+        // a page that says something no browser can show
+        page(p, '坏字符 &#99999999; &#xD800; &#0;', { more: '<section id="s2"><p>先看这句话</p></section>' }); p.wb('report', 'rep', 'page', '--on', '1');
+        start(); const on = (quote) => fresh(`说的是${quote}`, { kind: 't', loc: '#s2', path: '#s2 > p:nth-child(1)', off: 0, quote }); const odd = paste(list([on('先看这句话'), on('早就没有的话')]));
+        is('报告里有不合法的字符编号：批注收好，命令不报错，原文还在不在照样核对', odd.ok && all().length === 2 && odd.out.includes('引的原文现在没有了：「早就没有的话') && !odd.out.includes('没有了：「先看'), odd.out);
+
+        // anything at all in the words, in the wrappings a chat may give it; then the same with a piece of it gone
+        const { readLists } = await import(pathToFileURL(path.join(ASSETS, 'workbench/pasted.js'))).catch(() => ({}));
+        let seed = 7; const dice = (n) => ((seed = (Math.imul(seed, 1103515245) + 12345) >>> 0) >>> 8) % n; const pick = (v) => v[dice(v.length)];
+        const bits = [...Object.values(nasty), '改大一点', '\n', '\n\n', '1. 先改颜色', '「', '」', ']', '）', '{', '}', '"', '👨‍👩‍👧', '❤️', '\u200b', '第 1 条', '批注｜', '，3 字）', ' '];
+        const wraps = [(t) => t, (t) => t.replace(/\n/g, '\r\n'), (t) => t.replace(/[ \t]+$/gm, ''), (t) => t.replace(/\n{2,}/g, '\n'), (t) => t.replace(/\n/g, '\n\n'), (t) => t.trim(), (t) => t.replace(/^/gm, '  ')];
+        const ink = (s) => s.replace(/[\s\p{Cc}\p{Cf}]/gu, ''); const key = (list) => list.map((n) => `${n.id} ${ink(n.note)}`).join('|'); const wrong = []; let cut = 0;
+        for (let k = 0; k < 1500 && readLists && !wrong.length; k++) {
+            const lists = Array.from({ length: 1 + dice(2) }, () => Array.from({ length: 1 + dice(3) }, () => fresh(Array.from({ length: 1 + dice(5) }, () => pick(bits)).join(pick(['', '\n'])).trim() || '好')));
+            const texts = lists.map((l) => list(l)); const text = texts.map((t) => pick(wraps)(t)).join(pick(['', '\n', '\n还有一份：\n']));
+            try { const got = readLists(text).lists; if (got.map((l) => key(l.notes)).join('\n') !== lists.map(key).join('\n')) wrong.push(text); } catch (err) { wrong.push(`${err.message}\n${text}`); }
+            const t = [...texts[0]]; const from = dice(t.length); t.splice(from, 1 + dice(pick([3, 40, 300])));
+            try { const got = readLists(t.join('')).lists.flatMap((l) => l.notes); if (got.length && key(got) !== key(lists[0])) wrong.push(`删掉一段以后：${t.join('')}`); } catch { cut++; }
+        }
+        is('随便写什么、贴来时空行换行怎么变：收回来一字不差；中间丢了一段的，不收', readLists && !wrong.length && cut > 900, `${cut} ${wrong[0]}`);
+    },
+    // the same from a snapshot of the overview, as its own page writes the list
+    async '快照上写的，收回来'() {
+        const p = project(); say(p, 'a', [item('x'), item('y', { title: '登录 · [急] 首页' })]); p.wb('refresh'); p.wb('overview', '--file'); const dir = path.join(p.library, 'snapshots'); let i = 0;
+        const code = fs.readdirSync(dir).find((f) => f.endsWith('.json')).slice(0, 13); const html = fs.readFileSync(path.join(dir, `总览-${code}.html`), 'utf8');
+        const maker = /const writeList=[\s\S]*?\nreturn writeList\}\)\(\);/.exec(html)?.[0]; const copied = /^const copied=.*$/m.exec(html)?.[0];
+        const older = (notes) => `批注｜检查 总览（总览快照 ${code}）\n按功能 / 模块归类回复。\n\n${notes.map((n, k) => `${k + 1}. ${`[${n.kind === 'n' ? '留言' : [n.loc, n.tag].filter(Boolean).join(' · ')}]`.replace(/^\[[^\]]*\]/, (x) => `${x}（编号 ${n.id}）`)}${n.quote ? `「${n.quote}」` : ''}\n${n.note}`).join('\n\n')}\n`;
+        const list = (notes) => (maker && copied ? vm.runInNewContext(`${maker}\n${copied}\ncopied()`, { document: { title: '检查 总览' }, layer: () => ({ notes: () => notes }) }) : older(notes));
+        const fresh = (words, more) => ({ id: `${(Date.now() + (i += 1e3)).toString(36)}wxyz`, kind: 'n', loc: '', quote: '', note: words, ...more });
+        const on = (thing, name, words, more) => fresh(words, { kind: 'e', loc: `总览/${thing} · ${name}`, path: `#t-${thing}`, extra: { thing }, ...more });
+        const paste = (text) => (write(path.join(p.root, 'p.txt'), text), p.wb('take', 'p.txt')); const all = () => read(p.notes).notes; const one = (id) => all().find((n) => n.id === id);
+        const start = (...notes) => write(p.notes, { notes });
+        const words = '先看\n2. [总览/x · 事 x]（编号 abcd1234efgh）\n后面的字\n批注｜检查 总览（总览快照 20260101-0000）\n再后面的字';
+        start(); const three = [on('x', '事 x', words), fresh('整体不错'), on('y', '登录 · [急] 首页', '这件先放一放')]; const r = paste(list(three));
+        is('正文里贴了别的清单：整段是一条，一字不少，各归各的事', r.ok && all().map((n) => `${n.thing || ''} ${n.addr} ${n.note}`).join('|') === `x 总览/x · 事 x ${words}|  整体不错|y 总览/y · 登录 · [急] 首页 这件先放一放`, r.out + JSON.stringify(all()));
+        const twice = paste(list(three)); is('贴两遍不重复', twice.ok && all().length === 3 && twice.out.includes('已经收过的 3 条'), twice.out);
+        start(); const press = on('y', '登录 · [急] 首页', '可以', { tag: '可以' }); const pressed = paste(list([press, on('x', '事 x', '可以，先把标题改了', { tag: '可以' })])); const chosen = read(p.notes).decisions || [];
+        is('点过的「可以」都收成决定，名字里有「 · 」「]」的也算', chosen.map((d) => `${d.thing} ${d.label}`).join() === 'y 可以,x 可以' && chosen.every((d) => !d.void), pressed.out + JSON.stringify(read(p.notes)));
+        is('点了「可以」又写了字：字也收下', all().length === 1 && all()[0].note === '可以，先把标题改了' && all()[0].thing === 'x', JSON.stringify(all()));
+        is('旧版的 wb take 认不出这种清单的第一行：它一条也不收', /^批注｜检查 总览（总览快照 /.test(list([press])) && !/^批注｜.*（总览快照 \d{8}-\d{4}）\s*$/m.test(list([press])));
+        const kept = JSON.stringify(chosen); const wrong = paste(list([{ ...on('x', '事 x', '可以', { tag: '可以' }), id: press.id }])); is('点的「可以」用了别的决定的编号：不收，说出来，那个决定不动', !wrong.ok && wrong.out.includes(`没有收 ${press.id}`) && JSON.stringify(read(p.notes).decisions) === kept, wrong.out);
+        start(); const some = on('x', '事 x', '这个词不对', { kind: 't', quote: '事 x', off: 0 }); paste(list([some])); is('选中的字一起收回来', one(some.id)?.kind === 't' && one(some.id).quote === '事 x', JSON.stringify(all()));
+        const card = note('card11112222', { view: '#/card/cat/versions/1', note: '卡片上的原话' }); start(card, note('over11112222', { addr: '总览/x · 事 x', thing: 'x', view: '#/overview', note: '原来的话' }));
+        const mixed = paste(list([{ ...on('x', '事 x', '贴来的话'), id: 'card11112222' }, { ...on('x', '事 x', '改过的话'), id: 'over11112222' }]));
+        is('编号是卡片上的批注：不碰，说没收，贴来的原话打印出来', JSON.stringify(one('card11112222')) === JSON.stringify(card) && !mixed.ok && mixed.out.includes('没有收 card11112222') && mixed.out.includes('贴来的话'), mixed.out);
+        is('总览上的批注改了字：原来的字进历史，说改了哪一条', one('over11112222').note === '改过的话' && one('over11112222').history?.[0].note === '原来的话' && mixed.out.includes('改了 over11112222'), JSON.stringify(one('over11112222')));
+        start(card); const none = fs.readFileSync(p.notes, 'utf8'); const vague = paste(older([on('x', '事 x', '先看\n1. [总览/x · 事 x]（编号 abcd1234efgh）\n后面的字')])); is('以前出的快照，正文里贴了别的清单：分不清就整份不收，说为什么', !vague.ok && vague.out.includes('认不清，整份没有收') && fs.readFileSync(p.notes, 'utf8') === none, vague.out);
+        start(); const had = [on('x', '事 x', '旧快照上写的'), on('y', '登录 · [急] 首页', '可以', { tag: '可以' })]; const plain = paste(older(had)); is('以前出的快照，清单照样收', plain.ok && all().map((n) => n.note).join() === '旧快照上写的' && read(p.notes).decisions?.[0].thing === 'y', plain.out + JSON.stringify(read(p.notes)));
+    },
     async '清理'() {
         const p = project(); const files = () => fs.readdirSync(path.join(p.library, 'reports/rep/files')); const log = path.join(p.library, 'reports/unused.json');
         page(p, '一', { clip: 'first' }); p.wb('report', 'rep', 'page', '--on', '1'); page(p, '二', { clip: 'second' }); p.wb('report', 'rep', 'page', '--on', '1'); page(p, '三', { clip: 'third' }); p.wb('report', 'rep', 'page', '--on', '1');
-        const all = files().length; fs.rmSync(path.join(p.library, 'backups'), { recursive: true, force: true });
-        const old = (ms) => write(log, Object.fromEntries(Object.entries(read(log)).map(([k]) => [k, Date.now() - ms])));
-        p.wb('clean', '--yes'); is('刚没人用的，写了确认也不删', files().length === all); old(8 * 864e5);
-        const l = p.wb('clean'); is('满 7 天的只列出来，不写确认不删', l.ok && files().length === all && l.out.includes('能删'), l.out);
-        write(path.join(p.library, 'backups/notes-20260101-000000000.json'), '坏'); is('有一份备份读不出来：一个也不删', !p.wb('clean', '--yes').ok && files().length === all); fs.rmSync(path.join(p.library, 'backups/notes-20260101-000000000.json'));
-        const un = path.join(p.library, 'backups/别人的/unreadable-notes-20260101-000000000.txt'); write(un, '坏'); const u1 = p.wb('clean', '--yes'); is('有一份读不出来的批注留着：一个也不删，说原因和它在哪', !u1.ok && files().length === all && u1.out.includes(un), u1.out); fs.rmSync(un, { force: true });
-        const them = path.join(p.library, 'backups/别人的/notes-20260101-000000000.json'); const spare = files().find((f) => f !== read(p.notes).reports.rep.editions[0].page && f.endsWith('.html')); write(them, { reports: { rep: { editions: [{ n: 1, page: spare }] } } }); const l2 = p.wb('clean'); is('别的项目的备份还要的，不算没人用', l2.ok && !l2.out.includes(spare), l2.out); fs.rmSync(path.join(p.library, 'backups/别人的'), { recursive: true, force: true }); p.wb('clean'); old(8 * 864e5); // wanted for a while: its week starts again
-        const users = path.join(p.library, 'reports/used-by.json'); const was = read(users); write(users, [...was, path.join(top, '不在')]); is('还有别的项目用同一个素材库、现在读不到它：一个也不删', !p.wb('clean', '--yes').ok && files().length === all); write(users, was);
-        p.wb('clean', '--yes'); is('写了确认才删，正在用的一个不动', files().length === 3 && read(p.notes).reports.rep.editions[0].page && files().includes(read(p.notes).reports.rep.editions[0].page), files().join());
-        // somebody cleans up in the middle of turning, everything counting as long unused
-        const cli = path.join(p.assets, 'workbench/wb.mjs'); const one = (...x) => new Promise((ok) => spawn(process.execPath, [cli, ...x], { cwd: p.root, env: p.env, stdio: 'ignore' }).on('close', ok)); let broken = 0;
-        for (let i = 1; i < 7; i++) {
-            const v = read(p.notes); v.notes.push(note(`turn000${i}`, { report: 'rep', on: i, state: 'done', doneIn: i })); write(p.notes, v); page(p, `期${i}`, { clip: `clip${i}` });
-            // the same content lies there already and has long been unused
-            const lib = await import(pathToFileURL(path.join(p.assets, 'workbench/editions.mjs'))); const L = await import(pathToFileURL(path.join(p.assets, 'workbench/lib.mjs'))); const got = lib.takeIn(L.openData(p.at), 'rep', path.join(p.root, 'page')); const u = fs.existsSync(log) ? read(log) : {}; for (const b of Object.keys(got.sizes)) u[`rep/${b}`] = 1; write(log, u);
-            await Promise.all([one('report-next', 'rep', 'page', '--from', String(i)), one('clean', '--yes'), one('clean', '--yes')]);
-            let e = read(p.notes).reports.rep.editions; if (e.length === i) { await one('report-next', 'rep', 'page', '--from', String(i)); e = read(p.notes).reports.rep.editions; } // refused: said so, and run again
-            if (e.length !== i + 1 || ![e.at(-1).page, ...Object.values(e.at(-1).files)].every((b) => files().includes(b))) broken++;
-        }
-        is('翻期中途有人清理：新一期要用的文件都在', broken === 0, `${broken} 轮`);
+        fs.rmSync(path.join(p.library, 'backups'), { recursive: true, force: true });
+        const old = () => write(log, Object.fromEntries(Object.entries(read(log)).map(([k]) => [k, Date.now() - 8 * 864e5])));
+        const listed = (r) => { const n = listOf(r); return n ? read(path.join(p.library, `cleanup/${n}.json`)).items : []; };
+        const l0 = p.wb('clean'); is('刚没人用的：只说还不到 7 天', l0.ok && !listed(l0).length && l0.out.includes('还不到 7 天的：') && l0.out.includes('没人用满 7 天的：没有'), l0.out); old();
+        const l = p.wb('clean'); const n = listOf(l); is('满 7 天的列出来，写明这一版只列不删', l.ok && listed(l).length > 0 && l.out.includes('这一版只列清单') && !l.out.includes('--yes') && !fs.readFileSync(path.join(p.library, `cleanup/${n}.html`), 'utf8').includes('才会删'), l.out);
+        const before = treeOf(p.library); const tries = [['--yes'], ['--yes', n], [n, '--yes'], ['--yes', n, '--but', '1'], ['--yes', 'ffffff']].map((a) => p.wb('clean', ...a));
+        is('加了 --yes 也不删：回一句「这一版只列清单」，素材库里一个文件都没动', tries.every((r) => !r.ok && r.out.includes('这一版只列清单')) && treeOf(p.library) === before, tries.map((r) => r.out).join(''));
+        const bad = path.join(p.library, 'backups/notes-20260101-000000000.json'); write(bad, '坏'); const b = p.wb('clean'); is('有一份备份读不出来：不列，说是哪一份', !b.ok && b.out.includes('notes-20260101') && b.out.includes('没法列'), b.out); fs.rmSync(bad);
+        const un = path.join(p.library, 'backups/别人的/unreadable-notes-20260101-000000000.txt'); write(un, '坏'); const u1 = p.wb('clean'); is('有一份读不出来的批注留着：不列，说原因和它在哪', !u1.ok && u1.out.includes(un), u1.out); fs.rmSync(un);
+        const them = path.join(p.library, 'backups/别人的/notes-20260101-000000000.json'); const spare = files().find((f) => f !== read(p.notes).reports.rep.editions[0].page && f.endsWith('.html')); write(them, { reports: { rep: { editions: [{ n: 1, page: spare }] } } });
+        const l2 = p.wb('clean'); is('别的项目的备份还要的，不算没人用', l2.ok && listed(l).some((x) => x.key.endsWith(spare)) && !listed(l2).some((x) => x.key.endsWith(spare)), l2.out); fs.rmSync(path.join(p.library, 'backups/别人的'), { recursive: true, force: true });
+        const users = path.join(p.library, 'reports/used-by.json'); const was = read(users); write(users, [...was, path.join(top, '不在')]); const away = p.wb('clean'); is('还有别的项目用同一个素材库、现在读不到它：不列', !away.ok && away.out.includes('不在'), away.out); write(users, was);
+    },
+    async '没人用的素材'() {
+        const p = project({ git: true }); const lib = (...x) => path.join(p.library, ...x); const LONG = 9 * 864e5;
+        const git = (...a) => { const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', ...a], { cwd: p.root, encoding: 'utf8' }); if (r.status) throw new Error(`git ${a.join(' ')}：${r.stderr}`); };
+        const index = () => read(lib('index.json')).assets; const idle = () => read(lib('idle.json')).since;
+        // put into the library as it lies there, for its places on the disk and what the index says of it
+        const spots = (k) => [lib('originals', k.slice(0, 2), k), lib('previews', k.slice(0, 2), `${k.slice(0, 16)}.webp`)];
+        const add = (name, more = {}, ext = 'png', body = name) => { const k = `${createHash('sha256').update(name).digest('hex').slice(0, 16)}.${ext}`; const all = fs.existsSync(lib('index.json')) ? read(lib('index.json')) : { assets: {}, paths: {} }; const from = path.join(p.root, '素材', `${name}.${ext}`).replace(/\\/g, '/'); all.assets[k] = { name: `${name}.${ext}`, from, bytes: 2048, made: '2026-01-02T03:04:05.000Z', original: false, ...more }; all.paths[from] = { id: k, stamp: '1' }; write(lib('index.json'), all); write(spots(k)[all.assets[k].original ? 0 : 1], body.padEnd(2048)); return k; };
+        const there = (k) => spots(k).some((f) => fs.existsSync(f)) && !!index()[k];
+        const age = () => { p.wb('clean'); const i = read(lib('idle.json')); for (const k of Object.keys(i.since)) i.since[k] = Date.now() - LONG; write(lib('idle.json'), i); };
+        const onList = (r) => read(lib(`cleanup/${listOf(r)}.json`)).items;
+        const card = (at, id, more) => write(path.join(at, 'cards', `${id}.json`), { id, name: id, group: '符号', ...more });
+        const say = (more) => { const v = fs.existsSync(p.notes) ? read(p.notes) : { notes: [] }; v.notes.push(note(`use${String(v.notes.length).padStart(5, '0')}`, more)); write(p.notes, v); };
+        const twin = project(); const side = path.join(top, `侧${count}`); git('worktree', 'add', '-q', '-b', 'side', side);
+        const doc = add('留着的文档', { original: true, stay: false }, 'md', '');
+        // every place a number can stand in, and what puts it there
+        const PLACES = {
+            卡片封面: (k) => card(p.at, 'cat', { cover: k }), 卡片的旧版本: (k) => card(p.at, 'dog', { versions: [{ name: '一', img: k }] }), 生图记录: (k) => write(path.join(p.at, 'prompts/本子.json'), { x: { img: k, refs: [] } }),
+            试玩的封面: (k) => p.set((c) => (c.demos = [{ id: 'demo', name: '试玩', cover: k }])), 刚收的半成品: (k) => write(path.join(p.at, 'auto/now.json'), { drafts: [{ id: 'g', items: [{ id: k }] }] }),
+            批注的附图: (k) => say({ imgs: [k] }), 批注写在这张图上: (k) => say({ pics: [k] }), 批注里提到: (k) => say({ note: `像 ${k} 那样` }), 处理过的批注: (k) => say({ pics: [k], state: 'done' }), 删掉的批注: (k) => say({ pics: [k], state: 'deleted' }), 以前的批注只记了名字: () => say({ addr: '最近产物/图库 · 以前的批注只记了名字' }),
+            批注的备份: (k) => write(lib('backups/别人的/notes-20260101-000000000.json'), { notes: [note('back0001', { imgs: [k] })] }), 报告的网页: (k) => write(lib('reports/rep/files/0123456789abcdef.html'), `<img src="/a/${k}">`), 总览快照: (k) => write(lib('snapshots/总览-20260101-0000.html'), `<img src="/a/${k}">`),
+            这几天的回放: (k) => fs.appendFileSync(lib('history.jsonl'), JSON.stringify({ at: new Date().toISOString(), kind: 'picture', img: k, name: 'x' }) + '\n'), 在用的文档里: (k) => (write(spots(doc)[0], `![](${k})`), card(p.at, 'fox', { records: [{ name: '文档', doc }] })), 别人放在库里的清单: (k) => write(lib('检查/清单.md'), `- ${k}\n`),
+            另一个工作区的卡: (k) => card(path.join(side, 'ai/workbench'), 'side', { cover: k }),
+            另一条分支的卡: (k) => { git('checkout', '-q', '-b', 'away'); card(p.at, 'gone', { cover: k }); git('add', '-f', 'ai/workbench/cards/gone.json'); git('commit', '-qm', 'y'); git('checkout', '-q', '-'); },
+            没提交先存起来的改动: (k) => { const f = path.join(p.at, 'cards/later.json'); card(p.at, 'later', { cover: k }); git('add', '-f', 'ai/workbench/cards/later.json'); git('stash', 'push', '-q', '--', 'ai/workbench/cards/later.json'); if (fs.existsSync(f)) throw new Error('没收起来'); },
+            同一个素材库的另一个项目: (k) => { twin.set((c) => (c.library = p.library)); card(twin.at, 'theirs', { cover: k }); if (!twin.wb('size').ok) throw new Error('那边跑不了'); }
+        };
+        const held = Object.fromEntries(Object.keys(PLACES).map((n) => [n, add(n)])); const names = Object.keys(held);
+        const free = { 没人用的预览图: add('没人用的预览图'), 没人用的原图: add('没人用的原图', { original: true, stay: false }), 没人用的短片: add('没人用的短片', { original: true, film: true, stay: false }, 'mp4') };
+        const kept = [add('特意留下的', { original: true, stay: true }), add('以前收的原图', { original: true })];
+        write(lib('demos/old-one/index.html'), '旧的'); write(lib('originals/ab/abcdabcdabcdabcd.png'), '收到一半');
+        const first = p.wb('clean'); is('头一次看：还不知道多久没人用，都算还不到 7 天', first.ok && !onList(first).length && first.out.includes('还不到 7 天'), first.out);
+        write(lib('idle.json'), '坏'); const broken = p.wb('clean'); is('记着多久没用的那份坏了：从今天重新算，不当成早就没用', broken.ok && !onList(broken).length && Object.values(idle()).every((t) => Date.now() - t < 6e4), broken.out);
+        age(); const l = p.wb('clean'); const items = onList(l);
+        is('没人用满 7 天的都在清单上，一样不多一样不少', items.map((x) => x.name.replace(/\.\w+$/, '')).sort().join() === [...names, ...Object.keys(free), '留着的文档', 'old-one', 'abcdabcdabcdabcd'].sort().join(), items.map((x) => x.name).join());
+        const shown = fs.readFileSync(lib(`cleanup/${listOf(l)}.html`), 'utf8');
+        is('写明是什么、多大、多久没人用，带图；只列不删', ['短片 1', '预览图', '原图 1', '文档 1', '试玩版 1'].every((x) => l.out.includes(x)) && shown.includes('9 天') && shown.includes('2 KB') && shown.includes(`previews/${free.没人用的预览图.slice(0, 2)}/`) && [...names.map((x) => held[x]), ...Object.values(free)].every(there), l.out);
+        is('特意留下的、以前收的原件单独列着', l.out.includes('留底') && kept.every((k) => !items.some((x) => x.key === k)) && ['特意留下的', '以前收的原图'].every((x) => shown.split('<h2>留底的')[1]?.includes(x)), l.out);
+        is('页面上写着：只列不删，也别照着它手动删', shown.includes('这一版只列清单') && shown.includes('别照着它手动删') && !shown.includes('才会删'));
+        const tree = treeOf(p.library); const forced = p.wb('clean', '--yes', listOf(l)); is('加了 --yes 也一样没删，素材库里一个字节都没变', !forced.ok && forced.out.includes('这一版只列清单') && treeOf(p.library) === tree, forced.out);
+        for (const [name, put] of Object.entries(PLACES)) put(held[name]);
+        const l2 = p.wb('clean'); const now = Object.keys(idle());
+        is('后来又有人用上的，写在哪都算：一个都不再列', l2.ok && now.length > 0 && names.every((x) => !now.includes(held[x])) && onList(l2).map((x) => x.key).sort().join() === [...Object.values(free), 'demos/old-one', 'originals/ab/abcdabcdabcdabcd.png'].sort().join(), `${names.filter((x) => now.includes(held[x])).join('、')}\n${l2.out}`);
+        fs.rmSync(path.join(p.at, 'cards/cat.json')); const l3 = p.wb('clean'); is('不再有人用了：从那天起重新算 7 天', l3.ok && !onList(l3).some((x) => x.key === held.卡片封面) && Date.now() - idle()[held.卡片封面] < 6e4, l3.out);
+        const id = /[0-9a-f]{16}\.png/.exec(p.wb('keep', '图 1.png', '--preview').out)[0]; age(); is('wb keep 收的：没有哪张卡用它，也不算没人用', index()[id].stay === true && !idle()[id] === false && !onList(p.wb('clean')).some((x) => x.key === id));
+        const off = p.wb('keep', '--drop', id); age(); const l4 = p.wb('clean'); is('keep --drop 说了不用留：以后才列出来', off.ok && onList(l4).some((x) => x.key === id), off.out);
+        // a project that cannot be read may be the very one that needs it
+        const gone = `${twin.root}-搬走了`; fs.renameSync(twin.root, gone);
+        const lost = p.wb('clean'); is('也用这个素材库的另一个项目读不到：不列，说是哪一个', !lost.ok && lost.out.includes(twin.at), lost.out);
+        const early = p.wb('clean', '--gone', p.at); const said = p.wb('clean', '--gone', twin.at); const l6 = p.wb('clean'); is('用户说那个项目不要了，才不再等它；还在的不能说成没了', !early.ok && said.ok && l6.ok && Object.keys(idle()).includes(held.同一个素材库的另一个项目), early.out + said.out + l6.out);
+        // what the page writes: pasted pictures stay, and a note says which pictures it is on
+        await opened(p); const up = await call('/api/image', { method: 'POST', headers: { origin: `http://localhost:${port}`, 'x-workbench': '1', 'content-type': 'image/png', 'content-length': PNG.length + 1 }, body: Buffer.concat([PNG, Buffer.from('x')]) }); const mineToo = JSON.parse(up.body).id;
+        await put('/api/notes/pics0001', { at: new Date().toISOString(), addr: '最近产物/x', note: '这张', pics: [held.卡片封面, '../../x', 5] }); await shut(p);
+        is('页面上贴的图一直留着；批注记下写在哪几张图上', index()[mineToo]?.stay === true && read(p.notes).notes.find((x) => x.id === 'pics0001')?.pics?.join() === held.卡片封面, up.body);
+    },
+    async '没人用的试玩版'() {
+        const p = project(); const lib = (...x) => path.join(p.library, ...x);
+        const used = ['in-list', 'in-from', 'in-panel', 'in-view', 'in-link', 'In-Caps', 'in-path', 'in-win', '有名字 2'];
+        for (const d of [...used, 'in', 'in-list-2']) write(lib('demos', d, 'index.html'), d);
+        p.set((c) => (c.demos = [{ id: 'in-list', name: '一' }, { id: 'x1', name: '二', from: 'in-from', panelFrom: 'in-panel' }]));
+        write(p.notes, { notes: [note('play0001', { addr: '试玩/没了的', view: '#/play/x1/in-view' })] });
+        write(path.join(p.at, 'cards/cat.json'), { id: 'cat', name: '猫', group: '符号', about: `http://in-link.localhost:5180/?seed=3 http://in-caps.localhost:5180/ ${p.library.replace(/\\/g, '/')}/demos/in-path/shot.jpg ${'C:\\库\\demos\\in-win'} demos/有名字 2/a.png` });
+        p.wb('clean'); const i = read(lib('idle.json')); for (const k of Object.keys(i.since)) i.since[k] -= 9 * 864e5; write(lib('idle.json'), i);
+        const l = p.wb('clean'); const n = listOf(l);
+        is('设置、批注、链接、路径里提到哪一版，哪一版就算在用；名字只像一半的不算', l.ok && read(lib(`cleanup/${n}.json`)).items.map((x) => x.key).sort().join() === 'demos/in,demos/in-list-2', l.out);
+        const y = p.wb('clean', '--yes', n); is('加了 --yes，没人用的那两版也还在', !y.ok && fs.readdirSync(lib('demos')).sort().join() === [...used, 'in', 'in-list-2'].sort().join(), y.out);
+    },
+    async '做完的挪进存档'() {
+        const p = project(); const file = path.join(p.root, 'line/登记.md'); const past = path.join(p.root, 'line/登记.第一期.md'); const text = (f) => fs.readFileSync(f, 'utf8');
+        const row = (name, final, issue = '没有') => `| ${name} | 图 | a.js | ${final} | ${issue} | 甲 | 没有 |`; const TOP = ['| 东西 | 由哪些做法组合 | 代码在哪 | 终稿吗 | 已知问题 | 谁做的，谁验过 | 图或短片 |', '|---|---|---|---|---|---|---|'];
+        const bar = (title, ...steps) => [`## ${title}`, '', '| 块 | 走到哪一步 | 一句话 |', '|---|---|---|', ...steps.map((s, i) => `| 块${i + 1} | ${s} | 话 |`), ''];
+        const all = ['# 一号线', '下一步：画狗', '', '<!-- 怎么写：', '## 做完的东西', '| 东西 | -->', '## 做完的东西', '', ...TOP, row('猫', '是，带 `代码`'), '<!-- 夹一句', '| 夹在里面 | 图 | a | 是 | 没有 | 甲 | 没有 | -->', row('狗', '不是，还在改'), row('鱼', '是', '尾巴会闪'), row('鸟', '是'), row('龟', '是'), row('虾', '是'), '', ...bar('登录页', '验过', '**验过**'), ...bar('首页', '验过', '在做'), '## 说明', '', '一段话', '', '## 已知问题', '', '- 鱼的尾巴', ''];
+        const before = all.join('\r\n'); write(file, before); p.set((c) => { c.lines = { registers: ['line/登记.md'], nocard: ['一号线/虾'] }; c.tracks = [{ name: '总表', file: 'line/登记.md', heading: '## 登录页', parts: ['块1', '块2'] }]; });
+        for (const [name, id] of [['猫', 'cat'], ['鱼', 'fish'], ['龟', 'slow']]) p.wb('card', name, '--id', id, '--brief', name, '--state', '在画', '--row', `一号线/${name}`);
+        write(file, before.replace(row('龟', '是'), row('龟', '是，后来又改过'))); const start = text(file);
+        const now = () => { const r = p.wb('refresh'); if (!r.ok) throw new Error(r.out); return read(path.join(p.at, 'auto/now.json')).lines[0]; }; const bars = () => p.wb('check').out.split('\n').filter((x) => x.startsWith('进度：')).sort(); const b0 = bars(); const l0 = now();
+        const a = p.wb('archive', '第一期'); const line = (r, x) => r.out.split('\n').find((t) => t.includes(x)) || '';
+        is('先只说：哪些能挪，哪些留下、为什么；一个字没动', a.ok && line(a, '能挪 2 样').includes('猫、虾') && line(a, '整节能挪').includes('登录页') && ['狗：还不是终稿', '鱼：已知问题', '鸟：还没有卡', '龟：这一行后来改过', '「首页」这一节：还没有全部验过', '「说明」这一节'].every((x) => a.out.includes(x)) && text(file) === start && !fs.existsSync(past), a.out);
+        for (const [args, why] of [[[], '写明是哪一期'], [['a/b'], '哪一期'], [['第一期', '--yes', '--with', '一号线/没有的'], '登记表里没有'], [['第一期', '--yes', '--line', '二号线'], '这条线'], [['第一期', '--yes', '--with', '已知问题'], '现在的样子']]) { const r = p.wb('archive', ...args); is(`写错了就不挪：${args.join(' ') || '没写哪一期'}`, !r.ok && r.out.includes(why) && text(file) === start && !fs.existsSync(past), r.out); }
+        const y = p.wb('archive', '第一期', '--yes'); const moved = [row('猫', '是，带 `代码`'), row('虾', '是')]; const l1 = now();
+        is('挪走的一字不差在存档里，留下的一字不差在登记表里', y.ok && moved.every((r) => text(past).includes(`${r}\r\n`)) && text(past).includes(bar('登录页', '验过', '**验过**').slice(0, -1).join('\r\n')) && text(file) === start.replace(`${moved[0]}\r\n`, '').replace(`${moved[1]}\r\n`, '').replace(bar('登录页', '验过', '**验过**').join('\r\n') + '\r\n', ''), `${y.out}\n${text(past)}\n——\n${text(file)}`);
+        is('存档写明是哪一期、从哪来的', /^# 一号线\r\n存档：第一期\r\n从：登记\.md\r\n存于：\d{4}-/.test(text(past)), text(past));
+        is('进度条一条不少，数字没变', b0.length === 4 && bars().join() === b0.join(), [...b0, '——', ...bars()].join('\n'));
+        const cat = l1.past?.[0]?.done.find((d) => d.name === '猫'); is('页面上那条线下面翻得到：东西、卡和进度条都在', l1.past?.length === 1 && l1.past[0].round === '第一期' && cat?.at === '一号线/猫' && cat.mark === l0.done.find((d) => d.name === '猫').mark && cat.cards?.[0]?.id === 'cat' && l1.past[0].figures.join() === 'track/一号线 · 登录页' && !l1.done.some((d) => d.name === '猫'), JSON.stringify(l1));
+        const rows = p.wb('rows'); is('挪走的不再催着做卡，留下的照旧提醒', !/猫|虾/.test(rows.out) && ['一号线/鸟', '一号线/龟'].every((x) => rows.out.includes(x)), rows.out);
+        const again = p.wb('archive', '第一期', '--yes'); is('再跑一次：没有东西可挪，存档没变多', again.ok && again.out.includes('没有能挪的') && text(past).split(moved[0]).length === 2, again.out);
+        // the period goes on for a moment, then the next one begins with a table of the same name
+        const w = p.wb('archive', '第一期', '--with', '一号线/鸟', '--with', '说明', '--but', '首页', '--yes'); is('点名的也挪，进同一份存档、同一张表；写明留下的不动', w.ok && text(past).includes([...moved, row('鸟', '是')].join('\r\n')) && text(past).includes('一段话') && !text(file).includes('一段话') && text(file).includes('## 首页'), text(past));
+        fs.appendFileSync(file, `\r\n${bar('登录页', '在做', '没开始').join('\r\n')}`); const l2 = now(); const shown = read(path.join(p.at, 'auto/tracks.json')).map((t) => `${t.name} ${t.percent}`); is('下一期又有一张同名的表：两条进度各是各的', l2.figures.includes('track/一号线 · 登录页') && l2.past[0].figures.join() === 'track/一号线 · 登录页（第一期）' && shown.includes('一号线 · 登录页（第一期） 100') && shown.some((x) => /^一号线 · 登录页 (?!100)\d+$/.test(x)), JSON.stringify([shown, l2.figures, l2.past]));
+        // what does not come out the same is put back as it was
+        p.set((c) => { c.tracks = [{ name: '撞名', file: 'line/登记.md', heading: '## 资源', parts: ['块1'] }]; }); fs.appendFileSync(file, `\r\n${[...bar('资源', '验过'), ...bar('资源二', '在做')].join('\r\n')}`); const full = text(file); const had = text(past);
+        const bad = p.wb('archive', '第一期', '--yes'); is('挪完进度对不上：原样放回去，说哪里对不上', !bad.ok && bad.out.includes('撞名') && bad.out.includes('放回去') && text(file) === full && text(past) === had, bad.out);
+        write(path.join(p.root, 'line/登记.第二期.md'), '# 别的\n\n我自己记的\n'); p.set((c) => delete c.tracks); const other = p.wb('archive', '第二期', '--yes'); is('同名的文件不是存档：不往里写，什么也不挪', !other.ok && text(file) === full && text(path.join(p.root, 'line/登记.第二期.md')).endsWith('我自己记的\n'), other.out);
+        const none = project(); const r = none.wb('archive', '第一期', '--yes'); is('没有登记表的项目：说不适用，不算出错', r.ok && r.out.includes('没有登记表'), r.out);
+    },
+    async '越写越大的'() {
+        const p = project(); const lib = (...x) => path.join(p.library, ...x); const lines = (f) => fs.readFileSync(f, 'utf8').split('\n').filter(Boolean); const day = (n) => new Date(Date.now() - n * 864e5).toISOString();
+        const old = [100, 99, 70, 69, 41, 20, 3, 1].flatMap((n) => [{ at: day(n), kind: 'commit', repo: 'x', hash: `h${n}`, text: `提交 ${n}` }, { at: day(n), kind: 'work', by: '甲', who: '甲', title: `事 ${n}`, state: 'done' }]);
+        write(lib('history.jsonl'), old.map((e) => JSON.stringify(e)).join('\n') + '\n{"at":"写到一半'); p.wb('refresh'); p.wb('refresh');
+        const months = fs.readdirSync(lib('history')); const kept = lines(lib('history.jsonl')); const away = months.flatMap((m) => lines(lib('history', m))); const both = [...kept, ...away];
+        is('40 天以前的整月挪进按月的文件，近的留着', months.length >= 2 && months.every((m) => /^\d{4}-\d\d\.jsonl$/.test(m) && lines(lib('history', m)).every((x) => x.includes(`"at":"${m.slice(0, 7)}`))) && [1, 3, 20].every((n) => kept.some((x) => x.includes(`h${n}"`))) && !kept.some((x) => x.includes('"h100"')), [...months, ...kept].join('\n'));
+        is('一条不丢，也没有记两遍', old.every((e) => both.filter((x) => x.includes(`"${e.hash || e.title}"`)).length === 1), both.join('\n'));
+        const tell = () => { p.wb('refresh'); return read(path.join(p.at, 'auto/now.json')).room || ''; }; const calm = tell(); p.set((c) => (c.freeGB = 1e6)); const disk = tell(); const size = p.wb('size');
+        p.set((c) => { delete c.freeGB; c.limitMB = 1; }); write(lib('originals/aa/aaaaaaaaaaaaaaaa.png'), 'x'.repeat(950 * 1024)); const near = tell(); const check = p.wb('check');
+        is('放得下的时候不吵；硬盘快满、素材库快到上限，提前说', !calm && disk.includes('硬盘只剩') && size.out.includes('告诉用户') && near.includes('上限') && check.out.includes('告诉用户'), JSON.stringify([calm, disk, size.out, near, check.out]));
+    },
+    async '换了新面板的旧版'() {
+        // the lines of the page that say where a build is opened, on their own
+        const src = fs.readFileSync(path.join(ASSETS, 'workbench/app.js'), 'utf8'); const at = vm.runInNewContext(`const boot = { port: 1, panel: { query: 'skip&debug' } }; ${src.slice(src.indexOf('const demoUrl = '), src.indexOf('// A build only a register tells of'))}; demoUrl`);
+        const old = { id: 'v1', query: '?lang=zh', same: '?skip&debug&seed=3', fold: '.x' }; const now = { ...old, panelFrom: 'v1-panel' }; const all = (d) => [at(d), at(d, true), at(d, false, true)].join(' ');
+        is('没写 panelFrom 的，每个入口的地址和以前一样', all(old) === 'http://v1.localhost:1/?lang=zh http://v1.localhost:1/?skip&debug&seed=3 http://v1.localhost:1/?lang=zh&skip&debug&unfold', all(old));
+        is('写了的：带面板的入口开新的那一份，别的照旧开留底', all(now) === 'http://v1.localhost:1/?lang=zh http://v1-panel.localhost:1/?skip&debug&seed=3&fold http://v1-panel.localhost:1/?lang=zh&skip&debug', all(now));
+        is('正在跑的有自己的地址，不受影响', at({ ...now, url: 'http://127.0.0.1:9/' }, true) === 'http://127.0.0.1:9/?skip&debug&seed=3');
+        const p = project(); p.set((c) => { c.panel = { query: 'debug', mark: '有面板' }; c.demos = [{ id: 'v1', name: '一版', making: '在做', panelFrom: 'v1-panel' }]; }); write(path.join(p.library, 'demos/v1/index.html'), '旧的');
+        const lost = p.wb('check'); write(path.join(p.library, 'demos/v1-panel/index.html'), '有面板'); const good = p.wb('check'); const l = p.wb('clean');
+        is('新的那一份不在，check 说是哪一个；在了就核对它有没有面板', !lost.ok && lost.out.includes('demos/v1-panel') && good.ok && !good.out.includes('v1-panel'), lost.out + good.out);
+        is('新的那一份也算在用，不列进没人用的', l.ok && !fs.readFileSync(path.join(p.library, 'idle.json'), 'utf8').includes('demos/'), l.out);
     },
     async '几个工作区'() {
         const p = project({ git: true }); const other = path.join(top, `另一个${count}`);
         spawnSync('git', ['worktree', 'add', '-q', '-b', 'side', other], { cwd: p.root });
         const q = { ...p, at: path.join(other, 'ai/workbench') }; const inQ = (...a) => { p.cwd = other; const r = p.wb(...a); p.cwd = p.root; return r; };
         fs.cpSync(p.library, path.join(other, 'library'), { recursive: true });
+        const ignored = spawnSync('git', ['check-ignore', ...['notes.json', 'local.json', 'auto/now.json', 'workbench.json', 'cards/cat.json'].map((f) => `ai/workbench/${f}`)], { cwd: p.root, encoding: 'utf8' }).stdout;
+        is('新建的工作台，批注一开始就不进 git', ignored.trim().split('\n').map((f) => path.basename(f)).join() === 'notes.json,local.json,now.json', ignored);
         write(p.notes, { notes: [note('aaaa1111')] });
         const lost = inQ('notes'); is('还没说过以哪份为准时，另一个工作区会提醒批注在哪', lost.out.includes(p.at) || lost.out.includes('有。要读那一份'), lost.out);
         p.wb('home', '--here'); say(p, 'a', [item('x')]); p.wb('refresh'); const mark = decided(p, 'x');
@@ -1115,6 +1456,101 @@ process.stdout.write(JSON.stringify(out)); process.exit(0);`;
         const early = `${stamp(-60e3)}aa`; decided(q, 'x'); { const v = read(q.notes); v.decisions[0].withdrawn = new Date().toISOString(); write(q.notes, v); }
         paste(early); is('快照里先点的，后来在工作台撤回了：以撤回为准', !q.wb('begin', 'x', '--mark', thing(q, 'x').ask.mark, '--who', '甲').ok);
         paste(`${stamp(60e3)}bb`); is('撤回以后又在快照里点的：算数，只收一次', (paste(`${stamp(60e3)}bb`), read(q.notes).decisions.filter((d) => !d.void && !d.withdrawn).length === 1) && q.wb('begin', 'x', '--mark', thing(q, 'x').ask.mark, '--who', '甲').ok);
+    },
+    // A clip is recorded over and over under one name. What a card holds of it has to stay as it was when it was taken in.
+    async '短片收进来是自己的一份'() {
+        const p = project(); const clip = path.join(p.root, '录像.webm'); const list = path.join(p.library, 'index.json');
+        const at = (id) => path.join(p.library, 'originals', id.slice(0, 2), id); const held = (id) => fs.readFileSync(at(id), 'utf8');
+        const take = () => { const r = p.wb('keep', clip); return /[0-9a-f]{16}\.webm/.exec(r.out)?.[0] || r.out; };
+        const again = (text) => fs.writeFileSync(clip, text); // into the same file, as a recorder does
+        write(clip, '第一次录的'); const first = take(); again('重新录的，长一点');
+        is('同名重录以后，收进来的那一份还是原来的', held(first) === '第一次录的', held(first));
+        const second = take(); again('第三次');
+        is('重录的再收一次是另一份，两份各是各的', second !== first && held(second) === '重新录的，长一点' && held(first) === '第一次录的', `${first} ${second}`);
+
+        // an older version made a second name for the same file on disk: what is still in one piece is saved, what has changed is said
+        const older = (id, from) => { fs.rmSync(at(id)); fs.linkSync(from, at(id)); const all = read(list); delete all.assets[id].own; write(list, all); };
+        const calm = path.join(p.root, '没再录.webm'); write(calm, '只录过一次'); const third = /[0-9a-f]{16}\.webm/.exec(p.wb('keep', calm).out)[0]; older(third, calm);
+        older(second, clip); again('第四次，又长了一点');
+        p.wb('card', '猫', '--id', 'cat', '--group', '一', '--brief', 'x', '--cover', '图 1.png'); p.wb('add', '猫', 'motion', '--name', '走', '--img', second, '--what', 'x', '--how', 'y', '--who', '甲'); p.wb('add', '猫', 'motion', '--name', '停', '--img', third, '--what', 'x', '--how', 'y', '--who', '甲');
+        const look = p.wb('refresh'); fs.writeFileSync(calm, '后来又录了');
+        is('旧版本收的，读一次就成了自己的一份', look.ok && held(third) === '只录过一次', look.out);
+        const said = p.wb('check').out.split('\n').filter((l) => l.includes('重录'));
+        is('以前就被改掉的，核对时说出是哪张卡上的哪一段', said.length === 1 && said[0].includes('猫/motions/0') && said[0].includes('录像.webm'), said.join('\n') || '一句也没说');
+
+        const before = Object.keys(read(list).assets).length; p.set((c) => (c.limitMB = 0.00001)); again('第五次'); const full = p.wb('keep', clip);
+        is('素材库到了上限：短片不收，说出来', !full.ok && full.out.includes('上限') && Object.keys(read(list).assets).length === before, full.out);
+        { const { keep } = await import(pathToFileURL(path.join(p.assets, 'workbench/lib.mjs')).href); const copy = fs.copyFileSync; fs.copyFileSync = (...a) => { copy(...a); fs.appendFileSync(a[0], '还在录'); };
+            let got; try { got = keep(p.library, [{ file: clip }]); } finally { fs.copyFileSync = copy; }
+            is('收的时候还在录：不收半截，说录完再收', !got.ids[0] && got.problems[0]?.includes('录完再收') && Object.keys(read(list).assets).length === before, JSON.stringify(got)); }
+        is('没有留下拷到一半的', !fs.readdirSync(path.join(p.library, 'originals'), { recursive: true }).some((f) => /half|tmp/.test(f)));
+    },
+    // Registers and settings are typed by people: one thing written wrong costs that one thing, and the page says which.
+    async '登记表和设置写错一处'() {
+        const p = project(); const now = path.join(p.at, 'auto/now.json');
+        const register = (dir, name, place, ...plays) => write(path.join(p.root, dir, '登记.md'), `# ${name}\n\n工作区：${place}\n\n## 能玩的\n\n| 名字 | 地址 | 一句话 | 封面 |\n|---|---|---|---|\n${plays.map((x) => `| ${x.join(' | ')} |`).join('\n')}\n`);
+        register('a', '一线', 'one', ['好的', `http://localhost:${port}/`, 'x', ''], ['坏的', 'http://[', 'x', '']); register('b', '二线', 'two'); fs.appendFileSync(path.join(p.root, 'b/登记.md'), '\n## 做完的东西\n\n| 东西 | 终稿吗 |\n|---|---|\n| 甲物 | 是 |\n| 乙物 | 是 |\n');
+        const both = ['a/登记.md', 'b/登记.md'];
+        const base = (c) => { c.lines = { registers: both, shared: { name: '共用', places: ['bots/'] } }; c.work = { people: [{ who: '甲', place: 'one-1', state: 'working' }, { who: '乙', place: 'bots/x', state: 'working' }] }; delete c.demos; };
+        const look = (change) => { p.set((c) => { base(c); change(c); }); fs.rmSync(now, { force: true }); const r = p.wb('refresh'); const seen = fs.existsSync(now) ? read(now) : {}; return { ...r, lines: (seen.lines || []).map((l) => l.name).join(), on: (seen.team || []).map((t) => `${t.who}${t.line}`).join(), wrong: seen.problems || [], plays: seen.lines?.[0]?.plays || [] }; };
+        const all = (x) => x.ok && x.lines === '一线,二线' && x.on === '甲一线,乙共用';
+        const right = look(() => {}); is('都写对的时候', all(right), JSON.stringify(right));
+        const one = look((c) => (c.lines.registers = 'a/登记.md'));
+        is('登记表写成一句话：当成只有这一张', one.ok && one.lines === '一线', JSON.stringify(one));
+        const odd = look((c) => (c.lines.registers = [null, both[0], 5, '', both[1]]));
+        is('里面有空的、有数字：别的照读，说出来', all(odd) && odd.wrong.some((x) => x.includes('lines.registers')), JSON.stringify(odd));
+        is('共用的地方写成一句话：当成只有这一处', all(look((c) => (c.lines.shared.places = 'bots/'))));
+        const mixed = look((c) => (c.lines.shared.places = [null, 3, 'bots/'])); is('共用的地方里有空的、有数字：别的照认', all(mixed) && mixed.wrong.some((x) => x.includes('lines.shared.places')), JSON.stringify(mixed));
+        for (const [name, change] of [['半成品怎么收', (c) => (c.lines.drafts = null)], ['共用的几处', (c) => (c.lines.shared = null)]]) { const x = look(change); is(`${name}写成空的：页面照样是新的`, x.ok && x.lines === '一线,二线', JSON.stringify(x)); }
+        look((c) => (c.lines.nocard = [7, null, '二线/甲物'])); const rows = p.wb('rows'); is('不用填卡的那几样里有数字、有空的：别的照认', rows.ok && rows.out.includes('二线/乙物') && !rows.out.includes('二线/甲物'), rows.out);
+        look((c) => (c.lines.nocard = '二线/甲物')); const single = p.wb('rows'); is('不用填卡的写成一句话：当成只有这一样', single.ok && single.out.includes('二线/乙物') && !single.out.includes('二线/甲物'), single.out);
+
+        const bad = look((c) => (c.demos = [{ id: 'old', name: '设置里的', url: 'http://[', cover: '' }]));
+        is('坏地址不当成能打开的，说出在哪张登记表', bad.plays.find((x) => x.name === '坏的')?.url === undefined && bad.plays.find((x) => x.name === '好的')?.url && bad.wrong.some((x) => x.includes('坏的') && x.includes('http://[')), JSON.stringify(bad));
+        await opened(p); const up = await call('/api/alive'); const told = up.code === 200 ? JSON.parse(up.body) : {};
+        is('有一个坏地址，别的照样查得到开没开', up.code === 200 && Object.values(told).filter(Boolean).length === 1 && told.old === false, `${up.code} ${up.body}`);
+        // what still stops a whole look is said on the page, which goes on showing what was read before
+        const state = async () => JSON.parse((await call('/api/rev')).body).failed; const before = await state();
+        const card = path.join(p.at, 'cards/坏了.json'); write(card, '{'); await put('/api/refresh', null, 'POST'); const during = await state(); fs.rmSync(card); await put('/api/refresh', null, 'POST');
+        is('整次没读成：页面上说得出来，读成了就不再说', !before && during?.includes('坏了.json') && !(await state()), `${before} ${during}`);
+        await shut(p);
+    },
+    // Progress that is kept somewhere else already: the overview and 「现在」 read it from there, and nobody writes a register.
+    async '不建登记表，从别处读'() {
+        const p = project();
+        const far = [item('t-1', { title: '选哪个' }), item('t-2', { title: '登录页', lane: 'doing', ask: undefined, crew: [{ who: '甲', now: '在写测试' }] }), item('t-3', { title: '付款页', lane: 'hold', ask: undefined, who: '乙', stuck: '等接口' }), item('t-4', { title: '首页', lane: 'done', ask: undefined, who: '甲', line: '是终稿', when: new Date().toISOString() })];
+        say(p, 'a', far);
+        const folder = path.join(p.root, '甲的地方'); fs.mkdirSync(path.join(folder, '.meta/wip'), { recursive: true }); fs.writeFileSync(path.join(folder, '.meta/wip/半成品.webm'), '片'.repeat(2000));
+        write(path.join(p.root, 'team.mjs'), `console.log(JSON.stringify([{who:'甲',place:'one',folder:${JSON.stringify(folder)},state:'working',note:{text:'在做：登录页。下一步：付款页',at:Date.now()}},{who:'乙',place:'two',state:'waiting',items:[{title:'付款页',state:'waiting',note:'等接口'}]}]))`);
+        p.set((c) => { delete c.lines; c.work = { command: 'node team.mjs' }; c.pages = ['overview', 'now', 'cards']; });
+        const r = p.wb('refresh'); const seen = view(p).things;
+        is('那边有几件，总览就列几件，栏也对', r.ok && far.every((x) => seen.find((t) => t.id === x.id)?.lane === x.lane) && seen.length === far.length, `${r.out} ${seen.map((t) => t.id + t.lane)}`);
+        await opened(p); await until(async () => !JSON.parse((await call('/api/boot')).body).refreshing);
+        const at = path.join(p.root, 'job.json'); write(at, { from: `http://localhost:${port}`, parts: false, pages: ['overview', 'now'] });
+        const got = JSON.parse(spawnSync(process.execPath, [path.join(path.dirname(fileURLToPath(import.meta.url)), 'page.mjs'), path.join(p.assets, 'workbench'), at], { encoding: 'utf8', env, maxBuffer: 2 ** 26 }).stdout || '{}'); await shut(p);
+        const [all = '', now = ''] = (got.pages || []).map((x) => x.text);
+        is('总览写着谁在做、做到哪、在等什么', ['登录页', '在写测试', '付款页', '等接口', '首页'].every((x) => all.includes(x)), all);
+        is('「现在」页人都在，不说谁没登记', ['甲', '在做：登录页', '乙', '等接口'].every((x) => now.includes(x)) && !now.includes('没登记'), now);
+        is('各人工作区里的半成品照样收', Object.values(read(path.join(p.at, 'auto/films.json'))).some((f) => f.endsWith('半成品.webm')));
+        const [rows, check] = [p.wb('rows'), p.wb('check')];
+        is('没有登记表不算出错', rows.ok && rows.out.includes('没有登记表') && !check.out.includes('登记表'), rows.out + check.out);
+    },
+    // Drafts are looked for in folders the registers name: what lies elsewhere stays there, whatever points at it.
+    async '半成品里的链接和封面'() {
+        const p = project(); const big = (f, text) => write(path.join(p.root, f), text.padEnd(5000, '.')); const films = () => Object.values(read(path.join(p.at, 'auto/films.json')));
+        big('外面/密钥.txt', '外面的'); big('外面/夹/外面的.webm', '外面的'); big('半成品/里面的.webm', '里面的'); big('a/说明.json', '{"a":1}'); big('a/说明.txt', '字'); big('a/片子.webm', '片'); fs.writeFileSync(path.join(p.root, 'a/封面.png'), PNG);
+        const link = (to, from, kind) => { try { fs.symlinkSync(path.join(p.root, to), path.join(p.root, from), kind); return true; } catch { return false; } };
+        const file = link('外面/密钥.txt', '半成品/链接.webm', 'file'); link('外面/夹', '半成品/夹', WIN ? 'junction' : 'dir');
+        const plays = ['说明.json', '说明.txt', '片子.webm', '封面.png'].map((c, i) => `| 第${i} | 在做 | x | ${c} |`);
+        write(path.join(p.root, 'a/登记.md'), `# 一线\n\n## 半成品\n\n- ../半成品 | 甲\n\n## 能玩的\n\n| 名字 | 地址 | 一句话 | 封面 |\n|---|---|---|---|\n${plays.join('\n')}\n`);
+        p.set((c) => (c.lines = { registers: ['a/登记.md'] })); const r = p.wb('refresh'); const seen = read(path.join(p.at, 'auto/now.json'));
+        is('文件夹里的半成品照收', r.ok && films().some((f) => f.endsWith('里面的.webm')), r.out);
+        if (file) is('文件夹里的链接不跟过去，外面的内容到不了页面', !films().some((f) => f.endsWith('链接.webm')), films().join('\n'));
+        else console.log('  这台电脑不让建链接文件，这一条没查');
+        is('链接的文件夹也不跟', !films().some((f) => f.includes('外面的')), films().join('\n'));
+        const kept = Object.values(read(path.join(p.library, 'index.json')).assets).map((a) => a.name);
+        is('封面只收图：写成文档、短片的不进素材库', kept.join() === '封面.png', kept.join());
+        is('哪个封面不对，说出来', ['说明.json', '说明.txt', '片子.webm'].every((c) => seen.problems.some((x) => x.includes(c))) && seen.lines[0].plays.map((x) => !!x.cover).join() === 'false,false,false,true', seen.problems.join('\n'));
     }
 };
 

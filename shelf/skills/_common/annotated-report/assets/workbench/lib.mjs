@@ -8,19 +8,32 @@ import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { subject } from './text.js';
+import { inkOf } from './pasted.js';
 import { badReports, joinReports, markLost } from './editions.mjs';
 import { loose } from './merge.mjs';
+import { settingsIn } from './shape.mjs';
 
 export const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const NONE = '没有记录';
+export const TYPES = {
+    '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+    '.json': 'application/json; charset=utf-8', '.md': 'text/plain; charset=utf-8', '.txt': 'text/plain; charset=utf-8', '.jsonl': 'text/plain; charset=utf-8', '.csv': 'text/plain; charset=utf-8', '.py': 'text/plain; charset=utf-8',
+    '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.svg': 'image/svg+xml', '.ico': 'image/x-icon',
+    '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf', '.otf': 'font/otf', '.wasm': 'application/wasm', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.wav': 'audio/wav', '.m4a': 'audio/mp4', '.mp4': 'video/mp4', '.webm': 'video/webm'
+};
+// browser files as one plain script, for a page that stands alone: no import, no export
+export const asScript = (...files) => files.map((f) => fs.readFileSync(path.join(HERE, f), 'utf8').replace(/^import .*$/gm, '').replace(/^export (?=const|function|async)/gm, '')).join('\n');
+// what such a page needs of pasted.js; whatever else is in there keeps its names to itself
+export const listWriter = () => `const writeList=(()=>{${asScript('pasted.js')}\nreturn writeList})();\n`;
 export const PICTURE = /\.(png|jpe?g|webp|gif)$/i;
+export const FILM = /\.(webm|mp4)$/i;
 const TEXT = /\.(md|txt|json|jsonl|csv|py|mjs)$/i;
 // a document holding one of these is refused: the library is shown on a page
 const SECRET = /[\w.+-]+@[\w-]+\.[a-z]{2,}|\b(sk-[\w-]{16,}|r8_\w{16,}|gh[pousr]_\w{20,}|AKIA\w{12,}|AIza[\w-]{30,})/i;
 
 const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 // Windows says no for a moment when somebody else has the file open: ask again for up to a second
-const patient = (work) => {
+export const patient = (work) => {
     for (let i = 0; ; i++)
         try {
             return work();
@@ -81,17 +94,24 @@ const owner = (lock) => {
     try {
         return JSON.parse(fs.readFileSync(path.join(lock, 'owner'), 'utf8'));
     } catch {
-        const since = fs.statSync(lock, { throwIfNoEntry: false })?.mtimeMs;
-        return since ? { word: `none-${Math.round(since)}`, since } : null;
+        const at = fs.statSync(lock, { throwIfNoEntry: false })?.mtimeMs;
+        return at ? { word: `none-${Math.round(at)}`, at } : null;
     }
 };
-const dead = (who) => (who.pid ? gone(who) : Date.now() - who.since > 120e3);
+const dead = (who) => (who.pid ? gone(who) : Date.now() - who.at > 120e3);
 const word = () => crypto.randomBytes(8).toString('hex');
+// What stands beside a lock for a moment. The process is in its name: one that is ended there may not have signed it yet.
+const beside = (lock, what) => `${lock}-${what}-${process.pid}-${word()}`;
+const maker = (dir) => {
+    const pid = +/-(?:new|old|sign)-(\d+)-\w+$/.exec(dir)?.[1];
+    const who = owner(dir);
+    return who && pid ? { ...who, pid } : who;
+};
 const sign = (own) => JSON.stringify({ pid: process.pid, word: own, at: Date.now() });
 // Takes a lock or a sign away in one step, under a name nobody looks for, and only then deletes it. Deleted where it stands,
 // it would be an empty folder for a moment: another's sign could be put in its place, or it would say nothing if we died there.
 const takeOff = (dir) => {
-    const old = `${dir}-old-${word()}`;
+    const old = beside(dir, 'old');
     try {
         patient(() => fs.renameSync(dir, old));
     } catch (err) {
@@ -107,7 +127,7 @@ const takeOff = (dir) => {
 const clear = (lock, was, on = was.word) => {
     const turn = `${lock}-clear-${on}`;
     const own = word();
-    const mine = `${lock}-sign-${own}`;
+    const mine = beside(lock, 'sign');
     fs.mkdirSync(mine);
     fs.writeFileSync(path.join(mine, 'owner'), sign(own));
     try {
@@ -129,7 +149,7 @@ const clear = (lock, was, on = was.word) => {
 // half-way, or finds no room to sign, leaves nothing in the way of the others.
 const grab = (lock) => {
     const own = word();
-    const mine = `${lock}-new-${own}`;
+    const mine = beside(lock, 'new');
     try {
         if (!fs.existsSync(lock)) {
             fs.mkdirSync(mine);
@@ -147,14 +167,16 @@ const grab = (lock) => {
     if (who && dead(who)) clear(lock, who);
     return false;
 };
-// what those that died half-way left beside it
-const litter = (lock) => {
-    const name = `${path.basename(lock)}-new-`;
-    for (const f of fs.readdirSync(path.dirname(lock)).filter((x) => x.startsWith(name))) {
+// What those that died half-way left beside it. Only the sign on a lock that is still there stays: whoever clears that lock
+// follows it, and takes both away.
+const litter = (lock, ended) => {
+    const name = path.basename(lock);
+    for (const f of fs.readdirSync(path.dirname(lock)).filter((x) => x.startsWith(`${name}-`))) {
         const left = path.join(path.dirname(lock), f);
-        const who = owner(left);
+        const who = maker(left);
+        if (!who || !(who.pid === ended || dead(who)) || f === `${name}-clear-${owner(lock)?.word}`) continue;
         try {
-            if (who && dead(who)) fs.rmSync(left, { recursive: true, force: true });
+            fs.rmSync(left, { recursive: true, force: true });
         } catch {} // in nobody's way; the next one tries again
     }
 };
@@ -198,6 +220,15 @@ export const soon = async (dir, work) => {
         drop(lock);
     }
 };
+// What a process that was ended in the middle of a write has left in a folder: half a file beside the whole one, and its
+// lock. Windows ends every process like that when it is told to stop; it cannot finish first, as it does elsewhere.
+export const sweep = (dir, pid) => {
+    if (!fs.existsSync(dir)) return;
+    const lock = path.join(dir, '.lock');
+    if (owner(lock)?.pid === pid) locked(dir, () => {}); // taking it clears the dead one's
+    litter(lock, pid);
+    for (const f of fs.readdirSync(dir).filter((x) => x.endsWith(`.${pid}.tmp`))) patient(() => fs.rmSync(path.join(dir, f), { force: true }));
+};
 
 // ---- one place for what the reader wrote ----
 // A project's worktrees each have a copy of the cards, which is right: a card belongs to its branch. The reader's notes and
@@ -236,7 +267,9 @@ export const elsewhere = (root) => {
 
 export function openData(dir) {
     const root = path.resolve(dir);
-    const config = readJson(path.join(root, 'workbench.json'));
+    const wrong = [];
+    const config = settingsIn(readJson(path.join(root, 'workbench.json')), wrong);
+    if (!config?.library) throw new Error(`${path.join(root, 'workbench.json')}：没写 library，不知道素材库放在哪个文件夹`);
     const project = path.resolve(root, config.project || '../..');
     const at = (p) => path.resolve(project, p);
     const library = at(config.library);
@@ -250,14 +283,61 @@ export function openData(dir) {
         if (!card) throw new Error(`没有「${name}」这张卡。现有：${cards().map((c) => c.name).join('、') || '一张也没有'}`);
         return card;
     };
-    return { root, config, project, at, library, cards, cardFile, findCard, auto: (f) => path.join(root, 'auto', f), one: (work) => locked(path.join(root, 'auto'), work), soon: (work) => soon(path.join(root, 'auto'), work) };
+    // wrong: what in the settings could not be used, for the page and `check` to say
+    return { root, config, wrong: wrong.map((w) => `workbench.json：${w}`), project, at, library, cards, cardFile, findCard, auto: (f) => path.join(root, 'auto', f), one: (work) => locked(path.join(root, 'auto'), work), soon: (work) => soon(path.join(root, 'auto'), work) };
 }
 
 // ---- library ----
 const indexFile = (library) => path.join(library, 'index.json');
+export const writeIndex = (library, index) => writeJson(indexFile(library), index);
 export const readIndex = (library) => readJson(indexFile(library), { assets: {}, paths: {} });
 export const originalPath = (library, id) => path.join(library, 'originals', id.slice(0, 2), id);
 export const previewPath = (library, id) => path.join(library, 'previews', id.slice(0, 2), `${id.replace(/\.\w+$/, '')}.webp`);
+
+// A clip is not made smaller, so the library holds it whole. Always a copy, never a second name for the same file on disk:
+// clips are recorded over and over into one file, and what a card holds of it would change with every recording.
+const stampOf = (stat) => `${stat.size}-${Math.round(stat.mtimeMs)}`;
+const clipId = (key, stat) => crypto.createHash('sha256').update(`${key}|${stampOf(stat)}`).digest('hex').slice(0, 16) + path.extname(key).toLowerCase();
+const copyIn = (library, file, to, was) => {
+    const half = path.join(library, 'originals', 'half.tmp'); // the library is locked, so there is one at a time; what a stopped one left is written over
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    try {
+        fs.copyFileSync(file, half, fs.constants.COPYFILE_FICLONE);
+        const now = fs.statSync(file);
+        if (now.size !== was.size || now.mtimeMs !== was.mtimeMs || fs.statSync(half).size !== was.size) throw new Error('它还在录，录完再收');
+        patient(() => fs.renameSync(half, to));
+    } finally {
+        fs.rmSync(half, { force: true });
+    }
+};
+// What an older version took in is still such a second name. It becomes a copy here, a few seconds' worth at each look. One
+// that was recorded over before this is not what was taken in any more: that is written down, for `check` to say.
+export function ownClips(library) {
+    const problems = [];
+    const waits = ([, a]) => a.film && !a.own;
+    if (!Object.entries(readIndex(library).assets).some(waits)) return problems;
+    locked(library, () => {
+        const index = readIndex(library);
+        const end = Date.now() + 5e3;
+        for (const [id, a] of Object.entries(index.assets).filter(waits)) {
+            const at = originalPath(library, id);
+            const stat = fs.statSync(at, { throwIfNoEntry: false });
+            if (!stat) continue;
+            const shared = stat.nlink > 1;
+            try {
+                if (shared) copyIn(library, at, at, stat);
+            } catch (err) {
+                problems.push(`素材库里的短片「${a.name}」和原文件还是同一份，没拷成（${err.code || err.message}）：原文件重录，留着的也会跟着变`);
+                break;
+            }
+            if (stat.size !== a.bytes || (shared && clipId(a.from, stat) !== id)) a.changed = new Date(stat.mtimeMs).toISOString();
+            a.own = true;
+            if (Date.now() > end) break;
+        }
+        writeJson(indexFile(library), index);
+    });
+    return problems;
+}
 
 export function libraryMB(library) {
     let bytes = 0;
@@ -272,30 +352,60 @@ export function libraryMB(library) {
     return bytes / 2 ** 20;
 }
 
-// Takes files into the library: [{ file, original, name }]. Returns their ids in the same order (null: not there or
+// what nothing pointed at when it was last looked at, and since when (use.mjs). One that cannot be read says nothing yet
+const idleFile = (library) => path.join(library, 'idle.json');
+export const readIdle = (library) => {
+    try {
+        return { since: {}, ...readJson(idleFile(library), {}) };
+    } catch {
+        return { since: {} };
+    }
+};
+export const writeIdle = (library, idle) => writeJson(idleFile(library), idle);
+
+// Takes files into the library: [{ file, original, name, long, stay }], long being the longer side of the preview. Returns their ids in the same order (null: not there or
 // refused, with the reason in `problems`). original: false keeps only a preview, for pictures nobody may need at full
-// size. A file seen before, unchanged, is not read again.
+// size. stay: put away on purpose, and never offered for deletion. A file seen before, unchanged, is not read again.
 export function keep(library, wants, { limitMB = Infinity } = {}) {
     const problems = [];
     const ids = locked(library, () => {
         const index = readIndex(library);
         const previews = [];
         let room = null;
-        const out = wants.map(({ file, original = true, name }) => {
+        const out = wants.map(({ file, original = true, name, long, stay }) => {
             const stat = fs.statSync(file, { throwIfNoEntry: false });
             if (!stat || !stat.isFile()) return problems.push(`找不到：${file}`), null;
             const key = file.replace(/\\/g, '/');
-            const stamp = `${stat.size}-${Math.round(stat.mtimeMs)}`;
+            const stamp = stampOf(stat);
             const seen = index.paths[key];
             let id = seen && seen.stamp === stamp ? seen.id : null;
-            if (id && index.assets[id] && (!original || index.assets[id].original)) return id;
+            if (id && index.assets[id] && (!original || index.assets[id].original)) return stay && (index.assets[id].stay = true), id;
+            if (FILM.test(file)) {
+                id = clipId(key, stat);
+                const to = originalPath(library, id);
+                const there = fs.statSync(to, { throwIfNoEntry: false });
+                if (there?.size !== stat.size || there.nlink > 1) {
+                    room ??= limitMB - libraryMB(library);
+                    if (room < stat.size / 2 ** 20) return problems.push(`素材库到了 ${limitMB} MB 的上限，短片没收：${file}。要收就把 workbench.json 的 limitMB 调大`), null;
+                    try {
+                        copyIn(library, file, to, stat);
+                    } catch (err) {
+                        return problems.push(`短片没收进来：${file}，${err.code || err.message}`), null;
+                    }
+                    room -= stat.size / 2 ** 20;
+                }
+                index.assets[id] = { name: name || path.basename(file), from: key, bytes: stat.size, made: new Date(stat.mtimeMs).toISOString(), original: true, film: true, own: true, stay: stay || index.assets[id]?.stay || false };
+                index.paths[key] = { id, stamp };
+                return id;
+            }
             const isPicture = PICTURE.test(file);
             if (!isPicture && !TEXT.test(file)) return problems.push(`不收这种文件：${file}`), null;
+            if (!isPicture && !original) return problems.push(`这里只收图，没收：${file}`), null; // there is no preview of a document: only a whole one could be kept
             const bytes = fs.readFileSync(file);
             if (!isPicture && SECRET.test(bytes.toString('utf8'))) return problems.push(`里面像有邮箱或密钥，没收：${file}`), null;
             id = crypto.createHash('sha256').update(bytes).digest('hex').slice(0, 16) + path.extname(file).toLowerCase();
             const entry = (index.assets[id] ||= { name: name || path.basename(file), from: key, bytes: stat.size, made: new Date(stat.mtimeMs).toISOString() });
-            if ((original || !isPicture) && !entry.original) {
+            if (original && !entry.original) {
                 room ??= limitMB - libraryMB(library);
                 room -= stat.size / 2 ** 20;
                 if (room < 0) {
@@ -305,9 +415,11 @@ export function keep(library, wants, { limitMB = Infinity } = {}) {
                     fs.mkdirSync(path.dirname(to), { recursive: true });
                     fs.writeFileSync(to, bytes);
                     entry.original = true;
+                    entry.stay ??= false; // one without a word on it is from before there was one, and may have been put away on purpose
                 }
             }
-            if (isPicture && !entry.w) previews.push({ id, src: file, dst: previewPath(library, id) });
+            if (stay) entry.stay = true;
+            if (isPicture && !entry.w) previews.push({ id, src: file, dst: previewPath(library, id), long });
             index.paths[key] = { id, stamp };
             return id;
         });
@@ -325,6 +437,11 @@ export function keep(library, wants, { limitMB = Infinity } = {}) {
             }
         }
         writeJson(indexFile(library), index);
+        // wanted again: the time nothing pointed at it starts over, and no list it stands on holds for it any more
+        const idle = readIdle(library);
+        const again = out.filter((id) => idle.since[id]);
+        for (const id of again) delete idle.since[id];
+        if (again.length) writeIdle(library, idle);
         return out;
     });
     return { ids, problems };
@@ -379,20 +496,37 @@ export const changeNotes = (data, change) =>
     });
 // The reader's words, put down. Changed after somebody had said it was dealt with, a note is open again: what was dealt with
 // was the old wording. That, and the answer to it, stay in its history. The same words sent again change nothing.
-export function saveNote(notes, id, next) {
+// `unseen`: whoever changes it did not have the old wording in front of them, so that is kept as well.
+export function saveNote(notes, id, next, unseen) {
     const old = notes.find((n) => n.id === id);
     if (!old) return notes.push({ id, state: 'open', ...next });
     const now = { ...old, ...next, on: old.on };
     if (now.on === undefined) delete now.on;
     if (noteMark(now) !== noteMark(old)) {
-        const { note, tag, imgs, addr, saved, state, reply, handled, doneIn } = old;
-        if (old.via || state === 'done') now.history = [...(old.history || []), { note, tag, imgs, addr, saved, ...(state === 'done' ? { reply, handled, doneIn } : {}) }].slice(-20);
+        const { note, tag, imgs, addr, at, saved = at, state, reply, handled, doneIn } = old;
+        if (unseen || old.via || state === 'done') now.history = [...(old.history || []), { note, tag, imgs, addr, saved, ...(state === 'done' ? { reply, handled, doneIn } : {}) }].slice(-20);
         if (state === 'done') ['reply', 'handled', 'doneIn', 'who'].forEach((k) => delete now[k]);
         now.state = 'open';
     } else if (old.state === 'deleted') now.state = 'open'; // taken back
     if (now.state === 'open') delete now.deleted;
     for (const k of Object.keys(old)) delete old[k];
     Object.assign(old, now);
+}
+// A note written where the workbench is not, and pasted. `ours` says whether the one that has its number here is of the same
+// page; any other is not touched. Of a note already here only the words and the tag are new: what it said before is in its
+// history. Words it had before do not come back over newer ones.
+export function bringNote(notes, id, made, ours) {
+    // changed after it was dealt with, one used to be put down a second time, as <id>-2
+    const all = [id, `${id}-2`].map((x) => notes.find((n) => n.id === x)).filter(Boolean);
+    const old = all.at(-1);
+    if (!old) return saveNote(notes, id, made), { is: 'new' };
+    const other = all.find((n) => !ours(n));
+    if (other) return { is: 'other', old: other };
+    const says = (n) => JSON.stringify([inkOf(n.note), 'tag' in made && (n.tag || '')]);
+    const was = { note: old.note, tag: old.tag };
+    if (all.some((n) => [n, ...(n.history || [])].some((x) => says(x) === says(made)))) return { is: 'same', was, older: says(old) !== says(made) };
+    saveNote(notes, old.id, { note: made.note, ...('tag' in made && { tag: made.tag }), saved: made.saved }, true);
+    return { is: 'changed', was };
 }
 // ---- copies of them ----
 // They are in no git, so copies are kept with the library: before a command changes them, every now and then while the

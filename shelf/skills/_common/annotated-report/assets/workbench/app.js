@@ -45,7 +45,7 @@ const main = document.querySelector('main');
 const top = document.querySelector('.top');
 const NONE = '没有记录';
 let boot;
-const health = {}; // of the workbench itself: { off, refreshing, newer, other, unread }, and the version this page came from (shell)
+const health = {}; // of the workbench itself: { off, refreshing, failed, newer, other, unread }, and the version this page came from (shell)
 let cards = {}; // card id → what /api/card said
 let route;
 let drawn = '';
@@ -71,9 +71,13 @@ const pic = (id, alt, full) => {
     if (!id) return h('span', { class: 'nopic' }, '没有图');
     const s = size(id);
     if (s.missing) return h('span', { class: 'nopic' }, '没找到这张图');
+    if (isFilm(id)) return h('span', { class: 'nopic' }, '▶ 短片');
     return h('img', { src: `/${full ? 'a' : 'p'}/${id}`, alt: alt || '', loading: 'lazy', decoding: 'async', width: s.w, height: s.h });
 };
-const view = (id, alt, anchor) => (moves(id) ? player([{ url: `/a/${id}`, name: alt, anchor }]) : h('figure', { class: 'stage', 'data-anchor': anchor }, pic(id, alt, true)));
+// a clip as it was recorded, played as it is; the moving pictures that can be stepped through are player.js's
+const isFilm = (id) => /\.(webm|mp4)$/i.test(id || '');
+const film = (id, anchor) => h('figure', { class: 'stage', 'data-anchor': anchor }, h('video', { src: `/a/${id}`, controls: true, preload: 'metadata', playsinline: true, loop: true }));
+const view = (id, alt, anchor) => (isFilm(id) ? film(id, anchor) : moves(id) ? player([{ url: `/a/${id}`, name: alt, anchor }]) : h('figure', { class: 'stage', 'data-anchor': anchor }, pic(id, alt, true)));
 const tabs = (items, now, onpick, label) =>
     h('div', { class: 'tabs', role: 'group', 'aria-label': label }, items.map(([key, name, more]) => h('button', { 'aria-pressed': String(key === now), onclick: () => onpick(key) }, name, more !== undefined && h('small', null, more))));
 const fact = (name, value) => value !== undefined && value !== '' && h('div', { class: 'fact' }, h('dt', null, name), h('dd', null, inline(String(value))));
@@ -185,23 +189,27 @@ function approveButton(c) {
     return h('div', { class: 'approve' }, h('button', { 'aria-pressed': String(on), disabled: health.off, onclick: async (e) => { const b = e.currentTarget; b.disabled = true; try { boot = await api('/api/approve', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ card: c.id, on: !on }) }); } catch (err) { if (unheard(err)) offline(true); else b.disabled = false; return b.parentElement.append(h('small', { class: 'wrong', role: 'alert' }, unheard(err) ? '没存上：工作台没开着' : `没存上：${err.message}`)); } draw(true); } }, on ? '你认可了，点一下撤回' : '我认可这一版'),
         s.approved && !on && h('small', null, `${stamp(s.approved.at)} 认可过，后来又改了`));
 }
+// the parts of a line that nobody has tried from end to end yet: the two steps worth most are past that
+const left = (p) => p.parts.filter((x) => !p.counts.slice(0, 2).some(([s]) => s === x.state)).map((x) => `${x.name}（${x.state === p.counts[2]?.[0] ? '在做' : x.state}）`).join('、');
 // how far a round, or another line of work, has come: one bar, a part for each step
 function bar(p, name, open) {
-    return h('div', { class: 'progress', 'data-anchor': `进度/${name}` },
-        h('div', { class: 'row' }, h('h2', null, name), h('b', { class: 'much' }, `大约 ${p.percent}%`), h('span', null, `验过 ${p.checked} ${p.unit}，共 ${p.of} ${p.unit}`)),
+    return h('div', { class: 'progress', 'data-anchor': `进度/${p.name}` },
+        h('div', { class: 'row' }, h('h3', null, name), h('b', { class: 'much' }, `大约 ${p.percent}%`), h('small', null, `验过 ${p.checked} / ${p.of} ${p.unit}`), p.source > 0 && h('small', { class: Date.now() - p.source > 12 * 36e5 ? 'unread' : '', title: `做到哪的那张表，${stamp(p.source)} 最后改过` }, since(p.source), '改过')),
         h('div', { class: 'track' }, p.counts.map(([s, n], i) => n > 0 && h('button', { class: `s${i}`, style: `flex-grow:${n}`, title: L().tips[s], 'aria-label': `${s} ${n} ${p.unit}，看是哪几${p.unit}`, onclick: () => open(s) }, h('span', null, n)))),
         h('ul', { class: 'legend' }, p.counts.map(([s, n], i) => n > 0 && h('li', { title: L().tips[s] }, h('i', { class: `s${i}` }), `${s} ${n}`))),
-        p.moved?.at > 0 && h('p', { class: 'dim' }, `这个数字上次变动：${stamp(p.moved.at)}${p.moved.from >= 0 && p.moved.from !== p.percent ? `，从 ${p.moved.from}% 变的` : ''}`),
         p.behind && h('p', null, h('span', { class: 'state bad' }, '可能没跟上'), ` 上次更新做到哪以后，过了 ${p.behind.hours} 小时还有新改动${W().into}，实际可能比这里靠前。`),
         p.stuck && h('p', null, h('b', null, '卡在 '), p.stuck),
-        p.parts && h('details', { open: !!picks.track, ontoggle: (e) => (picks.track = e.target.open) }, h('summary', null, `${p.parts.length} 块各到哪了`), h('ul', { class: 'blocks' }, p.parts.map((x) => h('li', { class: picks.block === x.state ? 'on' : '' }, h('b', null, x.name), badge(x.state), x.say && h('small', null, inline(x.say)))))));
+        p.parts && left(p) && h('p', null, h('b', null, '还差 '), left(p)),
+        h('details', { open: !!picks.track }, h('summary', null, p.parts ? `${p.parts.length} 块各到哪了` : '这个数字怎么来的'),
+            p.parts && h('ul', { class: 'blocks' }, p.parts.map((x) => h('li', { class: picks.block === x.state ? 'on' : '' }, h('b', null, x.name), badge(x.state), x.say && h('small', null, inline(x.say))))),
+            h('p', { class: 'dim' }, `每一${p.unit}按走到哪一步给分（${p.counts.filter(([s]) => s !== '没写清').reverse().map(([s, , score]) => `${s} ${score}`).join('、')}），取平均；没验过的最多算 ${p.counts[1][2]}。活有大有小，只是个大概。${p.moved?.at > 0 ? `上次变动：${stamp(p.moved.at)}${p.moved.from >= 0 && p.moved.from !== p.percent ? `，从 ${p.moved.from}% 变的` : ''}。` : ''}`)));
 }
-const bars = () => {
-    const all = [...boot.rounds.flatMap((r) => (r.progress ? [[r.progress, r.name, (s) => ((picks.state = s), go('rounds', r.id))]] : [])), ...(boot.tracks || []).map((t) => [t, t.name, (s) => ((picks.track = true), (picks.block = s), draw(true))])];
-    if (!all.length) return false;
-    const scores = all[0][0].counts.filter(([s]) => s !== '没写清').reverse().map(([s, , score]) => `${s} ${score}`).join('、');
-    return h('div', null, h('section', { class: 'bars' }, all.map((x) => bar(...x))), h('p', { class: 'dim' }, `百分比怎么算：每一条按走到哪一步给分（${scores}），取平均；没验过的最多算 80。活有大有小，只是个大概。`));
-};
+// every figure there is, by its name: how to draw it, under a name of one's own
+const figures = () => new Map([
+    ...boot.rounds.flatMap((r) => (r.progress ? [[r.name, (name) => bar(r.progress, name, (s) => ((picks.state = s), go('rounds', r.id)))]] : [])),
+    ...(boot.tracks || []).map((t) => [t.name, (name) => bar(t, name, (s) => ((picks.track = true), (picks.block = s), draw(true)))])
+]);
+const bars = (list = [...figures()]) => list.length > 0 && h('section', { class: 'bars' }, list.map(([name, draw]) => draw(name)));
 const teller = () => boot.say && h('p', { class: 'dim' }, '批注只存在这里，不会自动通知谁。写好了在聊天里说一声，才会有人来处理。');
 
 // two pictures of the same thing: side by side, one wiped over the other, or swapping in place
@@ -241,29 +249,97 @@ const stateOf = (w) => {
     const [name, cls] = w.idle ? ['停着等', ''] : STATES[w.state] || [w.state, ''];
     return h('span', { class: `state ${cls}` }, name);
 };
-const doing = (t, w, kind) => h('li', { 'data-anchor': `现在/${t.who}/${kind}/${w.title}` }, h('div', { class: 'row' }, stateOf(w), h('b', null, w.title), gear(w.by), h('small', null, ago(w.at))), w.note && brief(w.note));
-function person(t) {
-    const live = t.jobs.filter((w) => w.state === 'working');
-    const over = t.jobs.filter((w) => w.state !== 'working');
-    return h('section', { class: 'box person', 'data-anchor': `现在/${t.who}` },
-        h('div', { class: 'row' }, h('h3', null, t.who), gear(t.by)),
-        t.failed.length > 0 && h('p', { class: 'unread' }, `没读到：${t.failed.join('、')}。不等于没在做。`),
-        t.said && h('div', null, h('small', null, `最近一次说 · ${ago(t.said.at)}`), brief(t.said.text)),
-        t.items.length > 0 && [h('h4', null, '手上的事'), h('ul', { class: 'list' }, t.items.map((w) => doing(t, w, '手上的事')))],
-        live.length > 0 && [h('h4', null, '派出去、还没交的'), h('ul', { class: 'list' }, live.map((w) => doing(t, w, '派出去的活')))],
-        t.helpers?.length > 0 && [h('h4', null, '自己带的帮手，正在动'), h('ul', { class: 'list' }, t.helpers.map((x) => h('li', { 'data-anchor': `现在/${t.who}/帮手/${x.title}` }, h('div', { class: 'row' }, h('b', null, x.title), gear(x.by), h('small', null, ago(x.at))))))],
-        !t.items.length && !live.length && !t.helpers?.length && !t.failed.length && h('p', { class: 'dim' }, '没有登记手上的事，也没有派出去的活；在不在做，看上面最近说的。'),
-        over.length > 0 && h('details', null, h('summary', null, `以前派出去、已经交了的 ${over.length} 步`), h('ul', { class: 'list' }, over.map((w) => doing(t, w, '派出去的活')))));
+const doing = (t, w, kind) => h('li', { 'data-anchor': `现在/${t.who}/${kind}/${w.title}` }, h('div', { class: 'row' }, stateOf(w), h('b', null, w.title), gear(w.by), since(w.at)), w.note && brief(w.note));
+// a time that goes on counting while the page stays as it is; what was said longer ago than OLD is shown as such
+const OLD = 45 * 60e3;
+const since = (t) => t && h('time', { 'data-at': +new Date(t) }, ago(t));
+const longAgo = (t) => Date.now() - new Date(t) > OLD;
+function ageing() {
+    for (const t of document.querySelectorAll('time[data-at]')) t.textContent = ago(+t.dataset.at);
+    for (const b of document.querySelectorAll('[data-said]')) b.classList.toggle('silent', longAgo(+b.dataset.said));
 }
-const people = (list) => [
-    h('p', { class: 'dim' }, '「这一步交了」只是那一次派的活交了，整期做到哪看', h('a', { href: link('rounds') }, L().names.rounds), '。各人自己动手、又没登记的活，这里只看得到最近说的一句。'),
-    h('div', { class: 'people' }, list.map(person)),
-    boot.now.others?.length > 0 && h('section', { class: 'box', 'data-anchor': '现在/其他会话' }, h('h3', null, '其他正在动的会话'), h('p', { class: 'dim' }, '上面几位的名单里没有的：多半是哪条线的主管自己派的人。'), h('ul', { class: 'list' }, boot.now.others.map((x) => h('li', { 'data-anchor': `现在/其他会话/${x.title || x.who}` }, h('div', { class: 'row' }, h('b', null, x.who), x.title && x.title !== x.who && h('small', null, x.title), x.boss && h('small', null, `${x.boss} 派的`), gear(x), h('small', null, ago(x.at)))))))
-];
+const AT = { working: ['在做', 'live'], waiting: ['停着等', ''], idle: ['没在动', ''] };
+const hour = (t) => new Date(t).toLocaleTimeString('sv').slice(0, 5);
+const today = (t) => new Date(t).toDateString() === new Date().toDateString();
+const draftAt = (g) => `半成品/${[g.line, g.whose, g.name !== g.whose && g.name?.replaceAll('/', ' · ')].filter(Boolean).join('/')}`;
+// what somebody has made so far: the newest pictures of a folder, taken in by themselves
+const strip = (g, whose) => h('div', { class: 'drafts', 'data-anchor': draftAt(g) }, h('small', { title: g.name }, `${[whose === true && !/^[\w-]+$/.test(g.whose) && g.whose, g.called].filter(Boolean).map((n) => `${n} · `).join('')}半成品${g.items.every((x) => x.film) ? '短片' : ''}，最新的 `, since(g.items[0].at)),
+    h('div', { class: 'film' }, g.items.map((x) => h('a', { href: link('draft', g.id, x.id), 'data-anchor': `${draftAt(g)}/${x.name}`, title: x.name }, h('span', { class: 'cover' }, x.film ? [h('video', { src: `/live/${x.id}#t=1`, muted: true, preload: 'metadata', playsinline: true, tabindex: -1, 'aria-hidden': 'true' }), h('span', { class: 'play' }, '▶ 短片')] : pic(x.id, x.name)), h('small', null, `${today(x.at) ? '' : `${stamp(x.at).split(' ')[0]} `}${hour(x.at)}`)))));
+// a folder is one person's: of several it could mean, whoever is at work, then whoever was heard from last
+const owner = (g) => g.whose && (boot.now.team || []).filter((p) => p.line === g.line && [p.place, p.who, p.doing].some((n) => n && n.includes(g.whose))).sort((a, b) => (b.state === 'working') - (a.state === 'working') || new Date(b.now?.at || 0) - new Date(a.now?.at || 0))[0];
+const draftsOf = (p) => (boot.now.drafts || []).filter((g) => owner(g) === p);
+const saidLater = (p) => p.also && p.now && new Date(p.also.at) > new Date(p.now.at); // said something after writing it down
+const bare = (s) => s.replace(/[*`…\s]/g, '').replace(/^(还|正|先)?在等[：:]?/, '');
+const heard = (p) => [p.now, saidLater(p) && p.also].filter(Boolean).map((x) => bare(x.text.split(/[。；\n]/)[0])).join('\n'); // the sentences in sight
+// One person: at what, since when nobody heard from them, what they wait for, what there is to see. A project whose list does
+// not say whether somebody is at work (state) gets everybody shown, and is told where to look instead.
+function person(p) {
+    const [name, cls] = p.state === 'idle' && p.waits ? AT.waiting : AT[p.state] || ['', ''];
+    const task = p.doing && p.doing !== p.who ? p.doing : '';
+    const live = p.jobs.filter((w) => w.state === 'working');
+    const over = p.jobs.filter((w) => w.state !== 'working');
+    return h('section', { class: `box person${p.now && longAgo(p.now.at) ? ' silent' : ''}`, 'data-anchor': `现在/${[p.who, !p.lead && task].filter(Boolean).join('/')}`, 'data-said': p.now?.at && +new Date(p.now.at) },
+        h('div', { class: 'row' }, name && h('span', { class: `state ${cls}` }, name), h('h3', null, p.who), p.lead && h('span', { class: 'chip' }, '主管'), gear(p.by)),
+        task && !p.lead && h('p', { class: 'dim' }, task),
+        p.failed.length > 0 && h('p', { class: 'unread' }, `没读到：${p.failed.join('、')}。不等于没在做。`),
+        p.now ? h('div', null, brief(p.now.text), h('small', null, since(p.now.at), p.now.written ? '写的' : '说的', p.now.kept && '，这一轮刚开始，还没说新的', h('span', { class: 'aged' }, p.now.written ? '，之后没再更新，可能已经变了' : '。有一阵没更新了，可能已经变了'))) : h('p', { class: 'dim' }, p.state === 'working' ? '正在做，还没写新的进展。' : '没写进展。'),
+        saidLater(p) && h('div', { class: 'just' }, h('small', null, '后来在聊天里说（', since(p.also.at), '）'), brief(p.also.text)),
+        p.waits && !heard(p).includes(bare(p.waits)) && h('p', null, h('b', null, '在等 '), p.waits),
+        draftsOf(p).map((g) => strip(g)),
+        p.items.length > 0 && h('details', { open: !p.state || p.items.some((w) => w.state === 'needs_you') }, h('summary', null, `手上的事 ${p.items.length} 件`), h('ul', { class: 'list' }, p.items.map((w) => doing(p, w, '手上的事')))),
+        live.length > 0 && [h('h4', null, '派出去、还没交的'), h('ul', { class: 'list' }, live.map((w) => doing(p, w, '派出去的活')))],
+        ((p.also && !saidLater(p)) || p.runs?.length > 0 || p.helpers?.length > 0) && h('details', { open: !p.state }, h('summary', null, [p.also && !saidLater(p) && '再往前说的', p.runs?.length > 0 && '后台在跑的', p.helpers?.length > 0 && '自己带的帮手，正在动'].filter(Boolean).join('，和')), p.also && !saidLater(p) && h('div', null, h('small', null, since(p.also.at)), md(p.also.text)), p.runs?.length > 0 && h('ul', { class: 'list' }, p.runs.map((r) => h('li', null, r))), p.helpers?.length > 0 && h('ul', { class: 'list' }, p.helpers.map((x) => h('li', { 'data-anchor': `现在/${p.who}/帮手/${x.title}` }, h('div', { class: 'row' }, h('b', null, x.title), gear(x.by), since(x.at)))))),
+        !p.state && !p.items.length && !live.length && !p.helpers?.length && !p.failed.length && h('p', { class: 'dim' }, '没有登记手上的事，也没有派出去的活；在不在做，看上面最近说的。'),
+        over.length > 0 && h('details', null, h('summary', null, `以前派出去、已经交了的 ${over.length} 步`), h('ul', { class: 'list' }, over.map((w) => doing(p, w, '派出去的活')))));
+}
+const busy = (p) => p.state !== 'idle' || p.lead || p.items.length > 0;
+const RANK = { working: 0, waiting: 1, idle: 2 };
+const crowd = (list) => {
+    const on = list.filter(busy).sort((a, b) => !!b.lead - !!a.lead || (RANK[a.state] ?? 1) - (RANK[b.state] ?? 1) || new Date(b.now?.at || 0) - new Date(a.now?.at || 0));
+    const off = list.filter((p) => !busy(p));
+    return [on.length > 0 && h('div', { class: 'people' }, on.map(person)), off.length > 0 && h('details', null, h('summary', null, `停了的 ${off.length} 个`), h('div', { class: 'people' }, off.map(person)))];
+};
+const headcount = (list) => list.some((p) => p.state) ? [['working', '在做'], ['waiting', '停着等']].map(([s, name]) => [list.filter((p) => p.state === s).length, name]).filter(([n]) => n).map(([n, name]) => `${n} 人${name}`).join('，') || '现在没人在干活' : list.length > 0 && `${list.length} 人`;
+// what a line has finished, as its register tells it, with the cards that tell more
+const finished = (d, more = '') => h('li', { 'data-anchor': `现在/做完的/${d.at}${more}` }, d.pic && h('span', { class: 'cover' }, pic(d.pic, d.name)),
+    h('div', null, h('div', { class: 'row' }, h('b', null, d.name), d.final && h('span', { class: `state ${/^是/.test(d.final) ? 'ok' : ''}` }, /^是$/.test(d.final) ? '终稿' : /^是/.test(d.final) ? `终稿${d.final.slice(1)}` : d.final.replace(/^不是[，,]?/, '不是终稿，').replace(/，$/, '')), (d.cards || []).map((c) => h('a', { href: link('card', c.id) }, `看卡：${c.name}`)), !d.cards?.length && h('small', null, '还没做成卡'), d.stale && h('small', { class: 'unread' }, '这一行后来改过，卡还没跟上')),
+        h('p', null, inline(d.how)), d.issue && !/^没有$/.test(d.issue) && h('p', { class: 'dim' }, '已知问题：', inline(d.issue)), h('small', null, [d.by, d.code && `代码：${d.code}`].filter(Boolean).join('。'))));
+// one line of work: how far, what holds it up, what comes next, then everybody on it
+function lineBox(l, all) {
+    const on = all.filter((p) => p.line === l.name);
+    const loose = (boot.now.drafts || []).filter((g) => g.line === l.name && !on.some((p) => draftsOf(p).includes(g)));
+    const known = figures();
+    const told = (name, text, key) => row(name, text ? [inline(text), l.guessed.includes(key) && h('small', null, '（从主管最近写的话里摘的）')] : h('span', { class: 'dim' }, '主管没写'));
+    return h('section', { class: 'crewline', 'data-anchor': `现在/${l.name}` },
+        h('div', { class: 'row' }, h('h2', null, l.name), h('span', { class: 'chip' }, headcount(on) || '现在没人在干活'), l.about && h('span', { class: 'dim' }, l.about), (l.cards || []).filter((n) => lineNames().includes(n)).map((n) => h('button', { onclick: () => ((picks.line = n), (picks.group = ''), go('assets')) }, `看${L().names.assets}：${n}`))),
+        h('dl', { class: 'facts' }, told('卡在', l.stuck, 'stuck'), told('下一步', l.next, 'next')),
+        bars(l.figures.flatMap((f) => { const draw = known.get(f.replace(/^track\//, '')); return draw ? [[f.includes(' · ') ? f.split(' · ').at(-1) : f, draw]] : []; })),
+        crowd(on), loose.map((g) => strip(g, true)),
+        l.done?.length > 0 && h('details', null, h('summary', null, `做完的东西 ${l.done.length} 样`), h('ul', { class: 'finished' }, l.done.map((d) => finished(d)))),
+        // put away with its period: the same places as before, so that a note on one of them still finds it
+        (l.past || []).map((p) => h('details', { 'data-anchor': `现在/${l.name}/${p.round}` }, h('summary', null, `${p.round}做完的${p.done.length ? ` ${p.done.length} 样` : ''}`), bars(p.figures.flatMap((f) => { const draw = known.get(f.replace(/^track\//, '')); return draw ? [[f.split(' · ').at(-1), draw]] : []; })), p.done.length > 0 && h('ul', { class: 'finished' }, p.done.map((d) => finished(d, l.done.some((x) => x.at === d.at) ? `（${p.round}）` : ''))))),
+        l.issues.length > 0 && h('details', null, h('summary', null, `已知问题 ${l.issues.length} 条`), h('ul', { class: 'about' }, l.issues.map((x) => h('li', null, inline(x))))));
+}
+// Everybody, by the lines the project's registers tell of; a project without registers has one list of all its people.
+function everyone() {
+    const { team = [], lines: told = [], others = [], problems } = boot.now;
+    if (!team.length && !told.length) return empty(problems?.some((p) => p.startsWith('读不到谁在做什么')) ? '这次没读到谁在做什么，原因在最下面。不等于没人在做。' : '没有写要读谁，或者还没读过');
+    const rest = team.filter((p) => !told.some((l) => l.name === p.line));
+    const groups = [...new Set(rest.map((p) => p.line || ''))].sort((a, b) => !!a - !!b);
+    return [
+        told.map((l) => lineBox(l, team)),
+        groups.map((g) => {
+            const list = rest.filter((p) => (p.line || '') === g);
+            if (g || !told.length) return h('section', { class: 'crewline', 'data-anchor': `现在/${g || '谁在做什么'}` }, h('div', { class: 'row' }, h('h2', null, g || '谁在做什么'), h('span', { class: 'chip' }, headcount(list))), !list.some((p) => p.state) && h('p', { class: 'dim' }, '「这一步交了」只是那一次派的活交了，整期做到哪看', h('a', { href: link('rounds') }, L().names.rounds), '。各人自己动手、又没登记的活，这里只看得到最近说的一句。'), crowd(list));
+            return [...new Set(list.map((p) => p.place || ''))].map((place) => h('section', { class: 'crewline', 'data-anchor': `现在/没登记/${place}` }, h('div', { class: 'row' }, h('h2', null, place || '不知道在哪'), h('span', { class: 'state bad' }, '没登记'), h('span', { class: 'dim' }, '有人在这里干活，可是没有哪条线的登记表认领它。那条线的主管补一份登记表，这里就会归好。')), crowd(list.filter((p) => (p.place || '') === place))));
+        }),
+        others.length > 0 && h('section', { class: 'box', 'data-anchor': '现在/其他会话' }, h('h3', null, '其他正在动的会话'), h('p', { class: 'dim' }, '上面几位的名单里没有的：多半是哪条线的主管自己派的人。'), h('ul', { class: 'list' }, others.map((x) => h('li', { 'data-anchor': `现在/其他会话/${x.title || x.who}` }, h('div', { class: 'row' }, h('b', null, x.who), x.title && x.title !== x.who && h('small', null, x.title), x.boss && h('small', null, `${x.boss} 派的`), gear(x), since(x.at))))))
+    ];
+}
 // a progress note is written by whoever does the work: its first sentence, the rest on demand
 function brief(text) {
     const first = text.split(/[。；\n]/)[0];
-    return first.length > text.length - 3 ? h('p', null, text) : h('details', null, h('summary', null, first), h('p', null, text));
+    return first.length > text.length - 3 ? h('p', null, text) : h('details', { class: 'brief' }, h('summary', null, first), md(text));
 }
 let past;
 function replay() {
@@ -292,23 +368,46 @@ function replay() {
     show(list.length - 1);
     return h('div', { class: 'slot' }, tabs(days.map((d) => [d, d.slice(5)]), day, (d) => ((picks.day = d), draw(true)), '哪一天'), h('div', null, h('div', { class: 'row' }, h('button', { onclick: () => step(-1) }, '‹ 前一件'), h('button', { onclick: () => step(1) }, '后一件 ›'), label), bar), body);
 }
-function nowPage(tab = 'work') {
+function nowPage(tab = 'made') {
     const n = boot.now;
     const open = boot.notes.filter((x) => x.state !== 'done');
     const team = n.team || [];
-    const asks = team.flatMap((t) => t.items).filter((w) => w.state === 'needs_you').length;
+    const asks = team.flatMap((t) => t.items.filter((w) => w.state === 'needs_you').map((w) => [w.title, t.who, w.note])).filter(([title], i, all) => all.findIndex((x) => x[0] === title) === i);
     const lists = {
-        work: () => (team.length ? people(team) : empty(n.problems?.some((p) => p.startsWith('读不到谁在做什么')) ? '这次没读到，原因在最下面。不等于没人在做。' : '没有写要读谁，或者还没读过')),
         made: () => (n.pictures?.length ? h('div', { class: 'grid small' }, n.pictures.map((p) => h('a', { class: 'tile', href: `/a/${p.img}`, target: '_blank', rel: 'noopener', 'data-anchor': `最近产物/${p.name}` }, h('span', { class: 'cover' }, pic(p.img, p.name)), h('small', null, p.name), h('small', { class: 'dim' }, ago(p.at))))) : empty('没有新图')),
         changes: () => h('ul', { class: 'list' }, (n.commits || []).slice(0, 30).map((c) => h('li', { 'data-anchor': `最近改动/${c.hash}` }, h('div', { class: 'row' }, h('span', { class: 'state' }, c.repo), h('small', null, `${ago(c.when)} · ${c.hash}`)), h('p', null, c.text)))),
         replay: () => replay(),
         notes: () => notesList()
     };
+    const shown = lists[tab] ? tab : 'made';
+    const claimed = new Set((n.lines || []).flatMap((l) => [l, ...(l.past || [])].flatMap((x) => x.figures.map((f) => f.replace(/^track\//, '')))));
+    const behind = [...new Set((n.old || []).map((o) => o.card))];
     return [
-        bars(),
-        h('section', null, h('div', { class: 'row bar' }, h('h2', null, L().names.assets), lines()), teller(), h('div', { class: 'grid' }, ofLine().flatMap(tileOf))),
-        h('section', null, tabs([['work', '谁在做什么', asks ? `等你 ${asks} 件` : undefined], ['made', '最近产物'], ['changes', '最近改动'], ['replay', '回放'], ['notes', '我的批注', open.length]], tab, (t) => go('now', t), '看哪一样'), lists[tab]?.() || empty('没有这一页')),
-        n.problems?.length > 0 && h('details', { class: 'dim' }, h('summary', null, `有 ${n.problems.length} 处没读到`), h('ul', null, n.problems.map((p) => h('li', null, p))))
+        h('div', { class: 'row bar' }, h('h1', null, L().names.now), h('span', null, [n.lines?.length && `${n.lines.length} 条线`, team.length && headcount(team), asks.length && `${asks.length} 件事等你`].filter(Boolean).join('，')), teller()),
+        n.unread && h('div', { class: 'box lag', role: 'status' }, h('b', null, `这次没读到谁在做什么，下面是 ${hour(n.unread)} 的样子`), h('p', null, '不等于没人在做。过一会儿会自己再读；一直这样，告诉工作台负责人。')),
+        n.room && h('div', { class: 'box lag', role: 'status' }, h('b', null, '素材快放不下了'), h('p', null, `${n.room}。这一版的工作台只能列出没人用的素材，还不能删。跟 agent 说一声，把上限调大，或者先把硬盘腾一腾。`)),
+        asks.length > 0 && h('section', { class: 'box', 'data-anchor': '现在/等你' }, h('h2', null, '等你'), h('ul', { class: 'about' }, asks.map(([title, who, note]) => h('li', null, inline(note || title), h('small', null, `（${who}${note ? `，${title}` : ''}）`))))),
+        bars([...figures()].filter(([name]) => !claimed.has(name))),
+        everyone(),
+        h('section', null, h('div', { class: 'row bar' }, h('h2', null, L().names.assets), lines()), boot.cards.length ? h('div', { class: 'grid' }, ofLine().flatMap(tileOf)) : empty(`还没有${L().names.assets}`)),
+        h('section', null, tabs([['made', '最近产物'], ['changes', '最近改动'], ['replay', '回放'], ['notes', '我的批注', open.length]], shown, (t) => go('now', t), '看哪一样'), lists[shown]()),
+        n.resting > Date.now() && h('p', { class: 'dim' }, `电脑正让给别的活，${hour(n.resting)} 以前半成品先不收新的。`),
+        n.problems?.length > 0 && h('details', { class: 'dim' }, h('summary', null, `有 ${n.problems.length} 处没读到`), h('ul', null, n.problems.map((p) => h('li', null, p)))),
+        behind.length > 0 && h('details', { class: 'dim' }, h('summary', null, `有 ${behind.length} 个立体模型不是最新的`), h('ul', null, behind.map((id) => h('li', null, h('a', { href: link('card', id, 'model') }, n.old.find((o) => o.card === id).name), '：项目里的 ', n.old.filter((o) => o.card === id).map((o) => o.file.split('/').at(-1)).join('、'), ' 后来改过'))))
+    ];
+}
+// one draft as large as it goes, the ones before and after it beside it
+function draftPage(group, id) {
+    const g = (boot.now.drafts || []).find((x) => x.id === group);
+    const i = Math.max(0, g?.items.findIndex((x) => x.id === id) ?? 0);
+    const x = g?.items[i];
+    const back = () => h('a', { href: link('now') }, `‹ 回到${L().names.now}`);
+    if (!x) return [back(), empty('这张半成品已经换成新的了')];
+    const step = (n, name) => (g.items[i + n] ? h('a', { class: 'button', href: link('draft', group, g.items[i + n].id) }, name) : h('span', { class: 'button', 'aria-disabled': 'true' }, name));
+    return [
+        h('div', { class: 'row bar' }, back(), h('b', null, x.name), h('span', { class: 'state live' }, `半成品，${stamp(x.at)}`), h('small', { title: g.name }, [g.line, owner(g)?.who || g.whose, g.called].filter(Boolean).join(' · ')), step(1, '‹ 更早一张'), step(-1, '更新一张 ›')),
+        x.film ? h('figure', { class: 'stage', 'data-anchor': `${draftAt(g)}/${x.name}` }, h('video', { src: `/live/${x.id}`, controls: true, preload: 'metadata', playsinline: true })) : view(x.id, x.name, `${draftAt(g)}/${x.name}`),
+        verdicts(`${draftAt(g)}/${x.name}`, [], '张')
     ];
 }
 // cards belong to one line of work or another (card.repo, the first one when it does not say); one is shown at a time
@@ -316,7 +415,7 @@ const lineNames = () => [...new Set(boot.cards.map((c) => c.repo))];
 const lineNow = () => (lineNames().includes(picks.line) ? picks.line : lineNames()[0]);
 const ofLine = () => boot.cards.filter((c) => c.repo === lineNow());
 const lines = () => lineNames().length > 1 && tabs(lineNames().map((n) => [n, n, boot.cards.filter((c) => c.repo === n).length]), lineNow(), (n) => ((picks.line = n), (picks.group = ''), draw(true)), '哪一版的');
-const cardTile = (c) => h('a', { class: 'tile', href: link('card', c.id), 'data-anchor': c.name }, h('span', { class: 'cover' }, pic(c.cover, c.name)), badge(c.state), h('b', null, c.name), c.known.length > 0 && h('small', null, `已知 ${c.known.length} 处问题${c.known.some((k) => k.when === 'now') ? '，有的正在改' : ''}`), c.made && h('span', { class: 'made' }, c.made), h('small', null, c.brief), c.hands?.length > 0 && !(L().made === false && c.hands.every(([, k]) => !boot.crew[k]?.model)) && h('small', { class: 'by', title: c.hands.map(([did, k]) => `${did}：${boot.crew[k]?.who || NONE} ${gearName(boot.crew[k])}`).join('\n') }, gearsOf(c.hands)));
+const cardTile = (c) => h('a', { class: 'tile', href: link('card', c.id), 'data-anchor': c.name }, h('span', { class: 'cover' }, pic(c.cover, c.name)), badge(c.state), h('b', null, c.name), c.known.length > 0 && h('small', null, `已知 ${c.known.length} 处问题${c.known.some((k) => k.when === 'now') ? '，有的正在改' : ''}`), (c.late || c.old) && h('small', { class: 'unread' }, c.late ? '登记表后来改过，还没跟上' : '立体模型不是最新的'), c.made && h('span', { class: 'made' }, c.made), h('small', null, c.brief), c.hands?.length > 0 && !(L().made === false && c.hands.every(([, k]) => !boot.crew[k]?.model)) && h('small', { class: 'by', title: c.hands.map(([did, k]) => `${did}：${boot.crew[k]?.who || NONE} ${gearName(boot.crew[k])}`).join('\n') }, gearsOf(c.hands)));
 const tileOf = (c) => orSay(c, boot.overview?.refs, () => [cardTile(c)]);
 function notesList() {
     const whole = h('div', { class: 'row' }, h('button', { onclick: () => window.__annotate?.note() }, '写一条整体的话'));
@@ -429,14 +528,19 @@ function cardPage(id, slot, a, b) {
     const render = { concept, versions, model, layers, prompts, motions, effects, pitches, records }[slot];
     return [
         h('div', { class: 'head', 'data-anchor': c.name },
-            h('div', null, h('div', { class: 'row' }, h('h1', null, c.name), badge(boot.cards.find((x) => x.id === c.id)?.state), approveButton(c)), c.made && h('p', { class: 'how', 'data-anchor': `${c.name}/怎么做的` }, h('b', { class: 'made' }, c.made.kind), c.made.line, c.model && slot !== 'model' && h('a', { href: link('card', id, 'model') }, '看模型和网格 →')), h('p', { class: 'dim' }, c.brief), now?.hands && h('div', { class: 'whose-card', 'data-anchor': `${c.name}/谁做的` }, h('small', null, c.hands ? '这张卡' : `最新一版「${now.name}」`), handList(now.hands)), c.notes?.length > 0 && h('details', { class: 'about' }, h('summary', null, `你提过的相关意见 ${c.notes.length} 条`), h('ul', null, c.notes.map((n) => h('li', null, h('a', { href: noteLink(n) }, `${n} ${noteTitle(n)}`)))))),
+            h('div', null, h('div', { class: 'row' }, h('h1', null, c.name), badge(boot.cards.find((x) => x.id === c.id)?.state), c.pitches?.length && !c.versions?.length ? L().approve && h('small', { class: 'dim' }, '几版放在一起比的卡，不在这里认可。看中哪一版，它有自己的卡就点进去，没有就在那一版上写一句') : approveButton(c)), c.made && h('p', { class: 'how', 'data-anchor': `${c.name}/怎么做的` }, h('b', { class: 'made' }, c.made.kind), c.made.line, c.model && slot !== 'model' && h('a', { href: link('card', id, 'model') }, '看模型和网格 →')), h('p', { class: 'dim' }, c.brief), now?.hands && h('div', { class: 'whose-card', 'data-anchor': `${c.name}/谁做的` }, h('small', null, c.hands ? '这张卡' : `最新一版「${now.name}」`), handList(now.hands)), c.notes?.length > 0 && h('details', { class: 'about' }, h('summary', null, `你提过的相关意见 ${c.notes.length} 条`), h('ul', null, c.notes.map((n) => h('li', null, h('a', { href: noteLink(n) }, `${n} ${noteTitle(n)}`)))))),
             variants.length > 0 && slot !== 'model' && h('div', { class: 'variants' }, h('small', null, `拆开看${c.variants.label}`), tabs(variants.map((v) => [v.id, v.name]), slot === 'layers' ? a || c.open || variants[0].id : '', (v) => go('card', id, 'layers', v), c.variants.label))),
+        lagBox(c, data),
         knownBox(c),
         h('nav', { class: 'slots', 'aria-label': '这张卡的格子' }, has.map(([key]) => h('a', { href: link('card', id, key), 'aria-current': key === slot ? 'page' : undefined }, L().slots[key]))),
         h('div', { class: 'slot' }, render ? render(c, data, a, b) : empty('这张卡没有这一格')),
         partsAt('card', c).filter((p) => !p.whole || p.broken).map((p) => p.box)
     ];
 }
+// what this card has not caught up with yet
+const lagBox = (c, { late = [], old = [] }) => (late.length || old.length) && h('div', { class: 'box lag', 'data-anchor': `${c.name}/还没跟上` },
+    late.map((d) => h('p', null, h('b', null, `登记表里「${d.name}」后来改过，这张还没跟上。`), d.issue && `那边现在写的已知问题：${d.issue}`)),
+    old.length > 0 && h('p', null, h('b', null, `「${L().slots.model}」那一格转着看的还是以前收的一版。`), `项目里的 ${old.map((f) => f.split('/').at(-1)).join('、')} 后来改过，图和说明不受影响。`));
 const noteTitle = (n) => boot.rounds.flatMap((r) => r.items).find((i) => i.id === n)?.title || '';
 const noteLink = (n) => {
     const r = boot.rounds.find((x) => x.items.some((i) => i.id === n));
@@ -641,9 +745,9 @@ function effects(c, data, a) {
 }
 function pitches(c, data, a) {
     return chooser(c, 'pitches', c.pitches, a, (p) => [
-        h('p', { class: 'dim' }, p.when), h('div', { class: 'grid big' }, p.options.map((o) => h('div', { class: `box${o.won ? ' won' : ''}`, 'data-anchor': `${c.name}/比稿/${p.name}/${o.name}` },
-            moves(o.img) ? h('details', { class: 'clipbox', ontoggle: (e) => e.target.open && e.target.children.length < 2 && e.target.append(player([{ url: `/a/${o.img}`, name: o.name }])) }, h('summary', null, pic(o.still || o.img, o.name), h('span', null, '点开放动画'))) : h('figure', { class: 'stage' }, pic(o.img, o.name, true)),
-            h('div', { class: 'row' }, h('h3', null, o.name), o.won && h('span', { class: 'state ok' }, '选中')), h('dl', { class: 'facts' }, fact('得分和票', o.votes || NONE), fact('评语', o.reason || NONE), made(o)), verdicts(`${c.name}/比稿/${p.name}/${o.name}`, [], '稿')))),
+        h('div', { class: 'row' }, h('p', { class: 'dim' }, p.when), p.options.filter((o) => isFilm(o.img)).length > 1 && h('button', { onclick: (e) => e.target.closest('main').querySelectorAll('.pitch video').forEach((v) => ((v.currentTime = 0), (v.muted = true), v.play())) }, '一起从头放')), h('div', { class: `grid big pitch${p.options.length === 3 ? ' n3' : ''}` }, p.options.map((o) => h('div', { class: `box${o.won ? ' won' : ''}`, 'data-anchor': `${c.name}/比稿/${p.name}/${o.name}` },
+            moves(o.img) ? h('details', { class: 'clipbox', ontoggle: (e) => e.target.open && e.target.children.length < 2 && e.target.append(player([{ url: `/a/${o.img}`, name: o.name }])) }, h('summary', null, pic(o.still || o.img, o.name), h('span', null, '点开放动画'))) : isFilm(o.img) ? film(o.img) : h('figure', { class: 'stage' }, pic(o.img, o.name, true)),
+            h('div', { class: 'row' }, h('h3', null, o.name), o.won && h('span', { class: 'state ok' }, '选中')), h('dl', { class: 'facts' }, o.votes && fact('得分和票', o.votes), fact(o.votes ? '评语' : '一句话', o.reason || NONE), made(o)), verdicts(`${c.name}/比稿/${p.name}/${o.name}`, [], '稿')))),
         h('div', { class: 'box', 'data-anchor': `${c.name}/比稿/${p.name}/结论` }, h('h4', null, '最后怎么定'), h('p', null, inline(p.decision || NONE)), docs(p.docs))
     ]);
 }
@@ -678,31 +782,55 @@ function roundsPage(id, item) {
 
 // ---- 试玩 ----
 let alive = {};
-const demoUrl = (d, same) => (d.url || `http://${d.from || d.id}.localhost:${boot.port}/`) + ((same && d.same) || d.query || '');
+// `panelFrom`: the same build again with a newer debug panel, in a folder beside the one kept as it was. Every address that brings a
+// panel up goes there, so the old panel is never seen; `fold` has it start folded where the panel is not what was asked for.
+const demoUrl = (d, same, panel) => {
+    const ask = panel ? withPanel(d) : (same && d.same) || d.query || '';
+    const newer = !d.url && /[?&]debug(=1)?(&|$)/.test(ask) && d.panelFrom;
+    return (d.url || `http://${newer || d.from || d.id}.localhost:${boot.port}/`) + ask + (newer && !panel ? '&fold' : '');
+};
+// The debug panel: `panel` in the settings says what opens it and what it can do, for every build that does not say otherwise.
+const withPanel = (d) => '?' + [...new Set([...(d.query || '').slice(1).split('&'), ...(boot.panel.query || '').split('&'), d.fold && !d.panelFrom && 'unfold'].filter(Boolean))].join('&');
+// A build only a register tells of has just what is written there: whether it has a panel at all may be left out.
+const unsaid = (d) => d.told && d.panel === undefined;
+const reach = (d) => boot.panel && d.panel !== false && !unsaid(d) && (d.told && d.panel === true ? '面板里能跳到哪，登记表没写' : `面板里能直接跳：${typeof d.panel === 'string' ? d.panel : boot.panel.about || NONE}`);
+// `making`: a build that is not there yet, shown and not opened; a live one whose address does not answer is shown the same way
+const barred = (d) => (d.making ? `${d.making}，还不能玩` : d.url && alive[d.id] === false ? '现在打不开' : '');
+const panelLink = (d) => boot.panel && !barred(d) && (d.panel === false || unsaid(d) ? h('small', { class: 'panelled' }, unsaid(d) ? '有没有调试面板，登记表没写' : '这一版没有调试面板') : h('a', { class: 'button panelled', href: link('play', d.id, 'debug'), title: reach(d), 'aria-label': `带调试面板玩 ${d.name}` }, '带调试面板玩'));
+// A build is opened once its frame has a size: a game that starts sooner measures itself as 0 wide, draws its board as one
+// dot, and is never told otherwise. A frame that is not on show yet opens when it is.
+const sized = new ResizeObserver((list) => list.forEach(({ target: f, contentRect: r }) => r.width && (sized.unobserve(f), (f.src = f.next))));
+const openIn = (f, url) => { f.next = url; sized.unobserve(f); sized.observe(f); };
 function playPage(a, b) {
     const list = boot.demos.filter((d) => d.kind !== 'report'); // those are on their own page
     const picked = [a, b].map((id) => list.find((d) => d.id === id)).filter(Boolean);
     if (picked.length) {
-        const frames = picked.map((d) => h('iframe', { src: demoUrl(d), title: d.name, allow: 'autoplay' }));
-        const restart = (same) => frames.forEach((f, i) => (f.src = demoUrl(picked[i], same)));
+        const panel = b === 'debug' && reach(picked[0]);
+        const frames = picked.map((d) => d.making ? empty(`${d.name}：${barred(d)}`) : h('iframe', { title: d.name, allow: 'autoplay' }));
+        const restart = (same) => frames.forEach((f, i) => !picked[i].making && openIn(f, demoUrl(picked[i], same, panel)));
+        restart();
         return [
             h('div', { class: 'row bar' }, h('a', { href: link('play') }, '‹ 换一个'), h('button', { class: 'main', onclick: () => restart() }, picked.length > 1 ? '两边同时重开' : '重开'),
                 picked.length > 1 && picked.every((d) => d.same) && h('button', { title: '两边转出一样的结果，方便对着看', onclick: () => restart(true) }, '用同样的结果重开'), h('button', { onclick: () => window.__annotate?.note(spot(`试玩/${picked[picks.side && picked[1] ? 1 : 0].name}`)) }, '写批注'),
+                picked.length === 1 && (panel ? [h('a', { class: 'button', href: link('play', a) }, '不带面板玩'), h('small', null, panel)] : panelLink(picked[0])),
                 picked.length > 1 && picked.every((d) => d.same) && picked.some((d) => d.url) && h('small', null, '用同样的结果重开时，实时那一边会多一块调试面板，点「收起」就好。')),
             picked.length > 1 && h('div', { class: 'phone' }, tabs(picked.map((d, i) => [i, `看 ${d.name}`]), picks.side || 0, (i) => { picks.side = i; [...document.querySelectorAll('.screens>div')].forEach((e, n) => e.classList.toggle('back', n !== i)); document.querySelectorAll('.phone button').forEach((b, n) => b.setAttribute('aria-pressed', String(n === i))); }, '看哪一边')),
-            h('div', { class: `screens n${picked.length}` }, picked.map((d, i) => h('div', { class: i !== (picks.side || 0) && picked.length > 1 ? 'back' : '', 'data-anchor': `试玩/${d.name}` }, h('div', { class: 'row' }, h('b', null, d.name), h('a', { href: demoUrl(d), target: '_blank', rel: 'noopener' }, '单独开一页')), frames[i])))
+            h('div', { class: `screens n${picked.length}${panel ? ' withpanel' : ''}` }, picked.map((d, i) => h('div', { class: i !== (picks.side || 0) && picked.length > 1 ? 'back' : '', 'data-anchor': `试玩/${d.name}` }, h('div', { class: 'row' }, h('b', null, d.name), !d.making && h('a', { href: demoUrl(d, false, panel), target: '_blank', rel: 'noopener' }, '单独开一页')), d.url && h('div', { class: 'box lag', hidden: true, 'data-door': d.id, role: 'status' }), frames[i])))
         ];
     }
     const chosen = (picks.play ||= new Set());
     const nameOf = (id) => list.find((d) => d.id === id)?.name;
-    const live = list.filter((d) => d.url);
-    const kept = list.filter((d) => !d.url).sort((x, y) => (y.when || '').localeCompare(x.when || ''));
+    // a group with something still in the making, or with several live ones, stays together on its shelf
+    const running = list.filter((d) => d.url && d.group).map((d) => d.group);
+    const together = new Set([...list.filter((d) => d.making).map((d) => d.group), ...running.filter((g, i) => running.indexOf(g) !== i)]);
+    const live = list.filter((d) => d.url && !together.has(d.group));
+    const kept = list.filter((d) => !live.includes(d)).sort((x, y) => (together.has(x.group) && x.group === y.group ? 0 : (y.when || '').localeCompare(x.when || '')));
     const groups = [...new Set(list.map((d) => d.group || '版本'))];
     if (!list.length) return [h('h1', null, L().names.play), empty('还没有能玩的版本。')];
     return [
-        h('div', null, h('h1', null, L().names.play), h('p', { class: 'dim' }, '点封面就玩。想对比，就在两张封面上点「并排」。')),
+        h('div', null, h('h1', null, L().names.play), h('p', { class: 'dim' }, '点封面就玩。想对比，就在两张封面上点「并排」。', boot.panel && '想直接跳到某一段，点「带调试面板玩」，能跳到哪，打开后写在上面。')),
         live.length > 0 && h('div', { class: 'heroes' }, live.map((d, i) => hero(d, i ? 2 : 3))),
-        h('div', { class: 'shelves' }, groups.map((g) => [g, kept.filter((d) => (d.group || '版本') === g)]).filter(([, l]) => l.length).map(([g, l]) => h('section', { style: `--n:${l.length}` }, h('h2', null, g), h('ul', { class: `wall${l.length === 1 ? ' one' : ''}` }, l.map((d) => h('li', { 'data-anchor': `试玩/${d.name}` }, poster(d), h('div', null, h('b', null, d.name), h('small', { title: d.commit && `提交 ${d.commit}` }, [d.when, d.aka, d.shot].filter(Boolean).join(' · ')), h('p', null, d.about)))))))),
+        h('div', { class: 'shelves' }, groups.map((g) => [g, kept.filter((d) => (d.group || '版本') === g)]).filter(([, l]) => l.length).map(([g, l]) => h('section', { style: `--n:${l.length}` }, h('h2', null, g), h('ul', { class: `wall${l.length === 1 ? ' one' : ''}` }, l.map((d) => h('li', { 'data-anchor': `试玩/${d.name}` }, poster(d), h('div', null, h('b', null, d.name), h('small', { title: d.commit && `提交 ${d.commit}` }, [d.when, d.aka, d.shot].filter(Boolean).join(' · ')), h('p', null, d.about), panelLink(d)))))))),
         h('p', { class: 'dim' }, '点了才会载入。每个版本的存档各存各的，互不影响。'),
         chosen.size > 0 && h('div', { class: 'duel', role: 'region', 'aria-label': '并排玩' },
             h('div', { class: 'names', role: 'status' }, chosen.size === 1 ? [h('span', null, '已选 ', h('b', null, nameOf([...chosen][0]))), h('span', null, '再选一个')] : [...chosen].map((id) => h('b', null, nameOf(id)))),
@@ -710,12 +838,38 @@ function playPage(a, b) {
     ];
 }
 // the cover of a build that runs live is that of the newest one kept beside it
-const newestBeside = (d) => boot.demos.filter((x) => !x.url && x.group === d.group).sort((x, y) => (y.when || '').localeCompare(x.when || ''))[0];
+const newestBeside = (d) => {
+    const kept = boot.demos.filter((x) => !x.url && !x.making && x.kind !== 'report' && x.group === d.group).sort((x, y) => (y.when || '').localeCompare(x.when || ''));
+    return kept.find((x) => d.repo && x.repo === d.repo) || kept.find((x) => !d.repo || !x.repo);
+};
+// The addresses are asked for again as long as the page is open: one may stop answering while its build is being played.
+async function doors() {
+    if (route.page !== 'play') return;
+    const now = await api('/api/alive').catch(() => null);
+    if (!now || route.page !== 'play') return;
+    const changed = JSON.stringify(now) !== JSON.stringify(alive);
+    alive = now;
+    if (!route.args[0]) return changed && draw(true);
+    main.querySelectorAll('[data-door]').forEach(door);
+}
+function door(el) {
+    const d = boot.demos.find((x) => x.id === el.dataset.door);
+    const frame = el.nextElementSibling;
+    const closed = !!d?.url && alive[d.id] === false;
+    if (alive[d?.id] !== undefined) el.dataset.met ||= closed ? 'closed' : 'open'; // how it was when it was opened here
+    if (el.hidden !== !closed) {
+        const kept = d && newestBeside(d);
+        el.hidden = !closed;
+        el.replaceChildren(h('b', null, '这一版现在打不开'), h('p', null, el.dataset.met === 'open' ? '它的服务刚停。眼前这一局可能还能接着玩，重开就进不去了。' : '它的服务没开着，不是你这边的问题。开了以后这里会自己接上。'), ...(kept ? [h('a', { class: 'button main', href: link('play', kept.id) }, `▶ 玩最近存的一版：${kept.name}`)] : []));
+        frame.hidden = closed && el.dataset.met === 'closed';
+        if (!closed && el.dataset.met === 'closed') ((el.dataset.met = 'open'), openIn(frame, frame.next));
+    }
+}
 const coverOf = (d) => d.cover || (d.url && newestBeside(d)?.cover);
 const still = matchMedia('(prefers-reduced-motion:reduce)');
 function poster(d) {
     const chosen = picks.play;
-    const dead = d.url && alive[d.id] === false;
+    const dead = barred(d);
     const cover = coverOf(d);
     const img = cover ? pic(cover, '') : h('span', { class: 'blank' }, d.name.slice(-1) === '）' ? d.name[0] : d.name.split(' ').at(-1).slice(0, 6), h('small', null, '还没有封面'));
     if (cover && d.at) img.style.objectPosition = d.at;
@@ -723,18 +877,20 @@ function poster(d) {
     const clip = (on) => { clearTimeout(soon); if (on) soon = setTimeout(() => (img.src = `/a/${d.clip}`), 250); else img.src = `/p/${cover}`; };
     const moving = cover && d.clip && matchMedia('(hover:hover)').matches && !still.matches;
     return h('div', { class: `poster${chosen.has(d.id) ? ' chosen' : ''}${dead ? ' dead' : ''}` },
-        h('a', { href: dead ? undefined : link('play', d.id), 'aria-label': dead ? `${d.name}，现在没开着` : `玩 ${d.name}`, 'aria-disabled': dead ? 'true' : undefined, onpointerenter: moving && (() => clip(true)), onpointerleave: moving && (() => clip(false)) }, img, !dead && h('span', { class: 'go' }, '▶ 玩')),
-        h('label', { class: 'pickme' }, h('input', { type: 'checkbox', checked: chosen.has(d.id), disabled: dead, 'aria-label': `并排：${d.name}`, onchange: (e) => (e.target.checked ? chosen.add(d.id) : chosen.delete(d.id), chosen.size > 2 && chosen.delete([...chosen][0]), draw(true)) }), h('span', { 'aria-hidden': 'true' }, chosen.has(d.id) ? '✓ 已选' : '＋ 并排')));
+        h('a', { href: dead ? undefined : link('play', d.id), 'aria-label': dead ? `${d.name}，${dead}` : `玩 ${d.name}`, 'aria-disabled': dead ? 'true' : undefined, onpointerenter: moving && (() => clip(true)), onpointerleave: moving && (() => clip(false)) }, img, dead ? h('span', { class: 'shut' }, d.making || dead) : h('span', { class: 'go' }, '▶ 玩')),
+        !d.making && h('label', { class: 'pickme' }, h('input', { type: 'checkbox', checked: chosen.has(d.id), disabled: !!dead, 'aria-label': `并排：${d.name}`, onchange: (e) => (e.target.checked ? chosen.add(d.id) : chosen.delete(d.id), chosen.size > 2 && chosen.delete([...chosen][0]), draw(true)) }), h('span', { 'aria-hidden': 'true' }, chosen.has(d.id) ? '✓ 已选' : '＋ 并排')));
 }
 function hero(d, lines) {
     const dead = alive[d.id] === false;
     const cover = coverOf(d);
+    const on = dead ? newestBeside(d) : d;
     const quiet = d.quiet && new RegExp(d.quiet);
-    const news = (boot.now.commits || []).filter((c) => c.repo === d.repo && !quiet?.test(c.text)).slice(0, lines);
+    const news = (boot.now.news?.[d.repo] || (boot.now.commits || []).filter((c) => c.repo === d.repo)).filter((c) => !quiet?.test(c.text)).slice(0, lines);
+    const before = news[0] && Date.now() - Date.parse(news[0].when) > 12 * 36e5;
     return h('section', { class: 'hero', 'data-anchor': `试玩/${d.name}` }, cover && h('img', { class: 'glow', src: `/p/${cover}`, alt: '' }), poster(d),
-        h('div', { class: 'tell' }, h('span', { class: `state ${dead ? 'bad' : 'live'}` }, dead ? '现在没开着' : '实时'), h('h2', null, d.name.replace(/（实时）$/, '')), h('p', null, d.about),
-            news.length > 0 && h('div', { class: 'news' }, h('small', null, `最近改了 · ${ago(news[0].when)}`), h('ul', null, news.map((c) => h('li', { title: c.text }, c.text.split(/[；;]/)[0])))),
-            !dead ? h('a', { class: 'button main', href: link('play', d.id) }, '▶ 开始玩') : newestBeside(d) && h('a', { class: 'button main', href: link('play', newestBeside(d).id) }, '▶ 玩最近存的一版')));
+        h('div', { class: 'tell' }, h('span', { class: `state ${dead ? 'bad' : 'live'}` }, dead ? '现在打不开' : '实时'), h('h2', null, d.name.replace(/（实时）$/, '')), h('p', null, d.about),
+            news.length > 0 && h('div', { class: 'news' }, h('small', null, before ? `画面最近没改，上一次是 ${ago(news[0].when)}` : `画面最近改了 · ${ago(news[0].when)}`), h('ul', null, news.map((c) => h('li', { title: c.text }, c.text.split(/[；;]/)[0])))),
+            on && h('div', { class: 'row' }, h('a', { class: 'button main', href: link('play', on.id) }, dead ? '▶ 玩最近存的一版' : '▶ 开始玩'), panelLink(on)), on && h('small', { class: 'panel-reach' }, reach(on))));
 }
 
 const documents = {};
@@ -927,28 +1083,34 @@ const roomHere = () => {
 };
 const header = () => {
     const at = boot.now.at;
-    const here = { card: 'assets', doc: '' }[route.page] ?? route.page;
+    const here = { card: 'assets', doc: '', draft: 'now' }[route.page] ?? route.page;
+    // it reads by itself all the time: said only when somebody asked for it, or what is on the page is getting old
+    const reading = health.asked || (health.refreshing && Date.now() - new Date(at || 0) > 2 * 60e3);
     top.replaceChildren(h('a', { class: 'brand', href: link(entries()[0]) }, boot.title), h('nav', { 'aria-label': '几个入口' }, entries().map((k) => h('a', { href: link(k), 'aria-current': k === here ? 'page' : undefined }, pageName(k)))),
-        h('span', { class: 'health', role: 'status' }, health.off ? h('b', { class: 'state bad' }, roomHere() ? '服务没开着。写的字先留在这个浏览器里' : '服务没开着，这个浏览器也存不下字。写着的先别关') : health.unread ? h('b', { class: 'state bad' }, '批注的文件坏了，读不出来，也存不了。跟 agent 说一声，让它从备份找回来') : health.other ? h('button', { class: 'main', onclick: () => location.reload() }, '工作台换了版本，点一下换上') : health.newer && h('small', { title: '重启工作台以后生效' }, '有新版，重启后生效')),
-        h('button', { class: 'fresh', title: '现在重新读一遍项目', disabled: health.refreshing || health.off, onclick: async () => { Object.assign(health, { refreshing: true }); header(); await api('/api/refresh', { method: 'POST' }).catch(() => {}); health.refreshing = false; await reload().catch(() => {}); header(); } }, health.refreshing ? '正在重新读…' : at ? `更新于${ago(at).replace(/^(?=\d)/, ' ')}` : '还没读过项目'));
+        h('span', { class: 'health', role: 'status' }, health.off ? h('b', { class: 'state bad' }, roomHere() ? '服务没开着。写的字先留在这个浏览器里' : '服务没开着，这个浏览器也存不下字。写着的先别关') : health.unread ? h('b', { class: 'state bad' }, '批注的文件坏了，读不出来，也存不了。跟 agent 说一声，让它从备份找回来') : health.other ? h('button', { class: 'main', onclick: () => location.reload() }, '工作台换了版本，点一下换上') : health.failed ? h('b', { class: 'state bad', title: health.failed }, '上次没读成，页面上是之前的。跟 agent 说一声') : health.newer && h('small', { title: '重启工作台以后生效' }, '有新版，重启后生效'), boot.now.room && !health.off && h('a', { class: 'state bad', href: link('now'), title: boot.now.room }, '素材快放不下了')),
+        h('button', { class: 'fresh', title: '现在重新读一遍项目', disabled: health.asked || health.off, onclick: async () => { health.asked = true; header(); await api('/api/refresh', { method: 'POST' }).catch(() => {}); health.asked = false; await reload().catch(() => {}); header(); } }, reading ? '正在重新读…' : at ? `更新于${ago(at).replace(/^(?=\d)/, ' ')}` : '还没读过项目'));
 };
 // how high the top is, for what has to fill the rest of the window; in a narrower window it takes two lines
 new ResizeObserver(() => document.body.style.setProperty('--top', `${top.offsetHeight}px`)).observe(top);
 // what the current view is made of: when that has not changed, a refresh leaves the page alone
-const content = () => JSON.stringify([route, route.page === 'card' ? [cards[route.args[0]], boot.parts?.length && [aboutCard(route.args[0]), !!health.off]] : { ...boot, rev: 0, now: route.page === 'now' ? { ...boot.now, at: 0 } : 0 }]);
+const content = () => JSON.stringify([route, route.page === 'card' ? [cards[route.args[0]], boot.parts?.length && [aboutCard(route.args[0]), !!health.off]] : { ...boot, rev: 0, refreshing: 0, now: /^(now|draft)$/.test(route.page) ? { ...boot.now, at: 0, looked: 0 } : 0 }]);
 let pendingJump = null;
 let pendingNote = null;
 let pendingSay = false; // sent here from a report nothing can be written on: the box for a note about nothing in particular is opened
+// what was folded open stays open when the page is drawn again
+const foldName = (d) => `${d.closest('[data-anchor]')?.dataset.anchor || ''}|${(d.querySelector('summary')?.textContent || '').replace(/\d+/g, '')}`;
 const partsReady = (f, at = route) => Promise.all([...drawnParts.values()].filter((p) => main.contains(p.box)).map((p) => p.ready)).then(() => at === route && f());
 function draw(keepScroll) {
     stopAll();
     const y = scrollY;
-    const build = (route.page !== 'overview' || boot.overview) && PAGES[route.page] || { card: cardPage, doc: docPage }[route.page];
+    const opened = new Set(keepScroll ? folded().filter((d) => d.open).map(foldName) : []);
+    const build = (route.page !== 'overview' || boot.overview) && PAGES[route.page] || { card: cardPage, doc: docPage, draft: draftPage }[route.page];
     assets = { ...boot.assets, ...(route.page === 'card' && cards[route.args[0]]?.assets) };
     main.className = route.page;
     document.body.classList.toggle('playing', /^(play|report)$/.test(route.page) && !!route.args[0]);
     main.replaceChildren(...[build ? build(...route.args) : empty('没有这一页')].flat(Infinity).filter((x) => x));
     release();
+    if (opened.size) for (const d of folded()) if (!d.open && opened.has(foldName(d))) d.open = true;
     drawn = content();
     scrollTo(0, keepScroll ? y : 0);
     header();
@@ -1005,8 +1167,8 @@ async function open() {
             return;
         }
     }
-    if (route.page === 'play' && !id) api('/api/alive').then((a) => { if (JSON.stringify(a) !== JSON.stringify(alive)) { alive = a; if (route.page === 'play' && !route.args[0]) draw(true); } }, () => {});
-    draw(old && old.page === route.page && old.args[0] === route.args[0]);
+    doors();
+    draw(old && old.page === route.page && (old.args[0] === route.args[0] || route.page === 'now'));
     // on a phone what was just picked is below the fold
     if (old && route.args[1] === 'model' && route.args[2]?.split('@')[0] && old.args[2] !== route.args[2] && innerWidth <= 760) main.querySelector('.part')?.scrollIntoView({ block: 'start' });
     if (old && route.args[1] === 'layers' && route.args[3] && old.args[3] !== route.args[3] && innerWidth <= 760) main.querySelector('.panel')?.scrollIntoView({ block: 'start' });
@@ -1019,10 +1181,11 @@ async function reload() {
     listeners.forEach((f) => f());
     if (route.page === 'overview' && over) return over.notes(boot.notes), over.update(boot.overview), header(), marks();
     if (route.page === 'report' && route.args[0]) return theReports.look(), header();
-    if (!catchUp()) header(), marks();
+    if (!catchUp()) header(), marks(), ageing();
 }
 // the page as it is now, unless something plays, or somebody writes on it; then at the next look
-const catchUp = () => content() !== drawn && !isPlaying() && !(route.page === 'play' && route.args[0]) && !(route.page === 'card' && document.querySelector('.ann-composer')) && (draw(true), true);
+const writing = () => !!document.querySelector('.ann-composer, .ann-item .ann-ta');
+const catchUp = () => content() !== drawn && !isPlaying() && !(route.page === 'play' && route.args[0]) && !writing() && (draw(true), true);
 // how the workbench itself is: being read again, stopped, or another version than the one this page came from
 const look = async () => {
     if (document.hidden) return;
@@ -1031,10 +1194,12 @@ const look = async () => {
         const back = health.off;
         offline(false);
         if (back) window.__annotate?.flush(), theReports.flush(); // what was written meanwhile goes in now
-        Object.assign(health, { refreshing: now.refreshing, newer: now.newer, other: now.shell !== health.shell });
+        Object.assign(health, { refreshing: now.refreshing, failed: now.failed, newer: now.newer, other: now.shell !== health.shell });
         shut(now.unread);
         if (now.rev !== boot.rev && !health.other && !now.unread) await reload(); // another version may answer in other words: not into this page
-        else header(), route.page === 'overview' ? over?.tick() : route.page === 'card' && catchUp();
+        else if (route.page === 'overview' || (route.page === 'report' && route.args[0])) header(), route.page === 'overview' && over?.tick();
+        else if (!catchUp()) header(), ageing(); // what had to wait the last time is taken in now
+        doors();
     } catch {
         offline(true);
     }
@@ -1054,6 +1219,16 @@ const placeOf = (path) => {
         el = document.querySelector(path);
     } catch {}
     return el?.closest('[data-anchor]')?.dataset.anchor || (path ? pageName(route.page) || cards[route.args[0]]?.card.name || '页面' : '');
+};
+// the pictures somebody is writing on: what is pointed at, or else what stands in the same place
+const picturesAt = (path) => {
+    let el = null;
+    try {
+        el = path && document.querySelector(path);
+    } catch {}
+    const on = (box) => (box ? [box, ...box.querySelectorAll('img, video')].flatMap((e) => /^\/[ap]\/([0-9a-f]{16}\.\w+)$/.exec(e.getAttribute('src') || '')?.[1] || []) : []);
+    const found = on(el).length ? on(el) : on(el?.closest('[data-anchor]'));
+    return found.length ? [...new Set(found)].slice(0, 12) : undefined;
 };
 const afterWrite = async () => {
     boot.notes = await api('/api/notes');
@@ -1076,7 +1251,7 @@ const notes = {
         const caught = (got) => afterWrite().then(() => got, () => got);
         const ask = (method, value) => api(`/api/notes/${id}`, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(value) }).then(caught);
         const at = (n) => (n.path ? n.loc || (!n.view || same(n.view) ? placeOf(n.path) : '页面') : '');
-        return { set: (n, more) => ask('PUT', { ...n, ...more, addr: at(n), view: n.view || pinned(true) }), update: (n) => ask('PUT', n), delete: (more) => ask('DELETE', more || {}) };
+        return { set: (n, more) => ask('PUT', { ...n, ...more, addr: at(n), view: n.view || pinned(true), pics: n.pics || picturesAt(n.path) }), update: (n) => ask('PUT', n), delete: (more) => ask('DELETE', more || {}) };
     }
 };
 window.claude = {
@@ -1198,7 +1373,7 @@ boot = await api('/api/boot').catch(async (err) => {
 });
 document.title = boot.title;
 addEventListener('hashchange', open);
-Object.assign(health, { refreshing: boot.refreshing, newer: boot.newer, shell: boot.shell });
+Object.assign(health, { refreshing: boot.refreshing, failed: boot.failed, newer: boot.newer, shell: boot.shell });
 addEventListener('pageshow', (e) => e.persisted && ((came = arrive(pageKey())), (came = null), showBack())); // kept whole by the browser: nothing to put back
 pendingJump = sessionStorage.getItem('workbench-jump');
 sessionStorage.removeItem('workbench-jump');

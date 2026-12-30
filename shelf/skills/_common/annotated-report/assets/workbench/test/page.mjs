@@ -66,7 +66,7 @@ const [body, main, top] = [new Node('body'), new Node('main'), Object.assign(new
 body.append(top, main);
 document.append(body);
 const heard = {};
-class Watch { observe() {} disconnect() {} }
+class Watch { observe() {} unobserve() {} disconnect() {} }
 const kept = new Map();
 const box = { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, String(v)), removeItem: (k) => kept.delete(k) };
 Object.assign(document, {

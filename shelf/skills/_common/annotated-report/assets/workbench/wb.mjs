@@ -12,7 +12,7 @@ const [command = 'help'] = process.argv.slice(2);
 // about versions, or before there is a project: always the version that was called
 const OWN = new Set(['help', '--help', 'init', 'version', 'pin', 'upgrade']);
 // what is the reader's, or read for the reader, is in one place for all of a project's worktrees; a card belongs to its branch
-const LOCAL = new Set(['card', 'add', 'known', 'hand', 'verdict', 'demo', 'keep', 'size', 'who', 'check', 'home']);
+const LOCAL = new Set(['card', 'add', 'known', 'hand', 'verdict', 'demo', 'keep', 'size', 'who', 'check', 'rows', 'archive', 'home']);
 
 const stop = (text) => {
     console.error(text);

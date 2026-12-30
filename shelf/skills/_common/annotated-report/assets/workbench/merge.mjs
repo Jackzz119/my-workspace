@@ -105,8 +105,8 @@ export const answered = (view, decisions, open) => view && {
 // a source with `passing` lists what is going on at this moment: what it no longer lists is not being worked on any more, be it
 //   finished, waiting or put back, and nothing went missing. It only ever lifts a thing to 「在做」 out of what stands still
 // a source with `adds` only says more about things another one named: what it alone knows is not on the list
-//   same    { 'orca:hyper-30': 'bop-352' }  two ids that are one thing        apart ['jira:bop-9']   one that is not
-//   renamed { 'bop-12': 'bop-98' }          an old id and the one it has now
+//   same    { 'tasks:t-3': 'proj-12' }      two ids that are one thing        apart ['jira:proj-9']  one that is not
+//   renamed { 'proj-1': 'proj-2' }          an old id and the one it has now
 // was: the list from last time.   notes, decisions: the reader's.   dropped: [{ thing, why, at }], what `wb drop` put aside.   keepDays: how long something finished stays
 export const renamer = (renamed = {}) => (id) => { for (let i = 0; renamed[id] && i < 9; i++) id = renamed[id]; return id; };
 export function merge(sources, { rules = {}, was, notes = [], decisions = [], dropped = [], now = new Date().toISOString(), keepDays = 3, tracks, refs, doubt, to } = {}) {

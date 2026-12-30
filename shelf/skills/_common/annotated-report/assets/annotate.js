@@ -31,7 +31,7 @@
     const BLOCK = `[data-anchor],figure,img,video,svg,tr,li,p,pre,blockquote,h1,${HEADS}`;
     const CARD = /(^|\s)[\w-]*(card|decision|item)(\s|$)/i;
     const TOP = /^(html|body|main)$/;
-    const NUM = /^(?:§\s*)?(\d+(?:\.\d+)*|[一二三四五六七八九十百]+(?=、)|[A-Z]{1,3}-?\d+(?:\.\d+)*)/; // 4.1 三 E1 PA-071
+    const NUM = /^(?:§\s*)?(\d+(?:\.\d+)*|[一二三四五六七八九十百]+(?=、)|[A-Z]{1,3}-?\d+(?:\.\d+)*)/; // 4.1 三 E1 AB-012
     const HL = !!(window.CSS && CSS.highlights && window.Highlight); // text marks; without it the block gets a pin
     const S = { notes: [], marks: new Map(), maps: new Map(), pinned: [], marked: [] };
     // writes queued per note; notes moved here whose order is not written yet (how many moves), and where they were
@@ -151,8 +151,8 @@ touch-action:none;background:radial-gradient(circle,currentColor 1.5px,transpare
 .ann-dragging,.ann-dragging *{cursor:grabbing!important;-webkit-user-select:none;user-select:none}
 .ann-on{position:relative;z-index:1;border-color:var(--ann-ring);box-shadow:0 0 0 3px var(--ann-wash)}
 .ann-note{white-space:pre-wrap}
-.ann-drawer>.ann-head{position:sticky;top:-14px;z-index:1;margin:-14px -16px -6px;padding:14px 16px 6px;background:var(--ann-bg)}
-.ann-drawer>.ann-acts{position:sticky;bottom:0;padding-top:8px;background:var(--ann-bg);box-shadow:0 40px var(--ann-bg)}
+.ann-drawer>.ann-head{position:sticky;top:-14px;z-index:2;margin:-14px -16px -6px;padding:14px 16px 6px;background:var(--ann-bg)}
+.ann-drawer>.ann-acts{position:sticky;bottom:0;z-index:2;padding-top:8px;background:var(--ann-bg);box-shadow:0 40px var(--ann-bg)}
 .ann-link{min-height:36px;padding:0 8px;border:0;background:none;color:var(--ann-hi);font-size:14px}
 .ann-bad{color:var(--ann-bad)}
 .ann-imgs{display:flex;flex-wrap:wrap;gap:6px}
@@ -606,7 +606,7 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
     };
     window.__annotate = {
         notes: () => S.notes.map((n) => ({ ...n })),
-        exportText,
+        exportText, // what 复制全部 copies; a page may put its own here
         clear: () => (bury(...S.notes.map((n) => n.id)), S.notes.forEach((n) => unsend(n)), (S.notes = []), S.marks.clear(), save(), paint()),
         // For a page that draws its views by script (the workbench): write a note on `el` from the page's own button,
         // with a ready verdict (tag); redraw the marks after a view changed; go to a note. `find` is the page's own:
@@ -788,7 +788,9 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
         const node = range && range.commonAncestorContainer;
         const el = node && (node.nodeType === 1 ? node : node.parentElement);
         const text = squash(sel && sel.toString());
-        if (!el || !text || inUI(el) || inUI(document.activeElement)) return null;
+        // words being picked in a field of ours are not the page's; a button of ours only still has the focus from the tap
+        const at = document.activeElement;
+        if (!el || !text || inUI(el) || (at && at.matches('input,textarea') && inUI(at))) return null;
         return el.closest('input,textarea,[contenteditable]') ? null : { range: range.cloneRange(), text, el };
     };
     const fromSelection = (s) => target(blockOf(s.el) || s.el, clip(s.text, 1000), s.range);
@@ -1941,7 +1943,7 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
             else toast('有一条批注空着：写上内容或点取消，再复制');
             return;
         }
-        if (text == null) text = exportText();
+        if (text == null) text = window.__annotate.exportText();
         try {
             await navigator.clipboard.writeText(text);
             // copied: an open list has done its job, so it closes; a note being written stays

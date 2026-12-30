@@ -15,7 +15,7 @@ const HEADS = 'h2,h3,h4,h5,h6'; // the h1 is the page title
 const BLOCK = `[data-anchor],figure,img,video,svg,tr,li,p,pre,blockquote,h1,${HEADS}`;
 const CARD = /(^|\s)[\w-]*(card|decision|item)(\s|$)/i;
 const TOP = /^(html|body|main)$/;
-const NUM = /^(?:§\s*)?(\d+(?:\.\d+)*|[一二三四五六七八九十百]+(?=、)|[A-Z]{1,3}-?\d+(?:\.\d+)*)/; // 4.1 三 E1 PA-071
+const NUM = /^(?:§\s*)?(\d+(?:\.\d+)*|[一二三四五六七八九十百]+(?=、)|[A-Z]{1,3}-?\d+(?:\.\d+)*)/; // 4.1 三 E1 AB-012
 const HL = !!(window.CSS && CSS.highlights && window.Highlight); // text marks; without it the block gets a pin
 const S = { notes: [], marks: new Map(), maps: new Map(), pinned: [], marked: [] };
 Object.assign(S, { writes: new Map(), held: new Map(), from: new Map() });

@@ -157,13 +157,19 @@ export function plainTemplates(html) {
 }
 // A report keeps the layer it was made with, and one from before cannot keep a word where the page around it does the
 // keeping (the workbench). `withLayer` gives the page with today's layer in its place, under the same settings; what is
-// on disk stays. `left`: there is a layer in it that is not ours to replace, and what is written on that page is not kept.
+// on disk stays. `ours`: there was one of ours. `left`: there is a layer in it that is not ours to replace, and what is
+// written on that page is not kept. `as` ({ source, title }) goes in place of what the layer's tag says.
 // One marked as a layer is taken out. One that only looks like it, in all it needs to be one, is left as it is: a report's
 // own script may speak of the layer, and none of its words are touched on a guess.
 const RUNS = ({ attrs, inert }) => !inert && attrs.src === undefined && /^(?:|module|(?:text|application)\/(?:x-)?(?:java|ecma)script)$/i.test((attrs.type ?? '').trim());
 const OURS = (code) => /^\s*(?:\/\/[^\n]*\n\s*)*\(\(\) => \{\s*'use strict';\s*if \(window\.__annotate\) return;/.test(code) && /\}\)\(\);\s*$/.test(code);
 const LIKE = (code) => /window\.__annotate\s*=(?!=)/.test(code) && /localStorage/.test(code) && /annotate\d*:\$\{/.test(code);
-export function withLayer(html) {
+const retold = (text, { source, title }) => {
+    const at = text.toLowerCase().lastIndexOf('<script');
+    const tag = text.slice(at, -1).replace(/\sdata-(?:source|title)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '');
+    return `${text.slice(0, at)}${tag} data-source="${attribute(source)}" data-title="${attribute(title)}">`;
+};
+export function withLayer(html, as) {
     const scripts = scriptsOf(html).map((x) => ({ ...x, code: html.slice(x.from, x.to) }));
     const ours = scripts.filter((x) => RUNS(x) && OURS(x.code));
     // one that would have come from a file is not there either: nothing outside the page is fetched
@@ -172,10 +178,11 @@ export function withLayer(html) {
     let [out, at] = ['', 0];
     for (const x of scripts) {
         if (!ours.includes(x) && !named.includes(x)) continue;
-        out += html.slice(at, x.from) + (ours.includes(x) ? `\n${code}\n` : '');
+        const before = html.slice(at, x.from);
+        out += ours.includes(x) ? `${as ? retold(before, as) : before}\n${code}\n` : before;
         at = x.to;
     }
-    return { html: out + html.slice(at), left: !ours.length && (named.length > 0 || scripts.some((x) => RUNS(x) && LIKE(x.code))) };
+    return { html: out + html.slice(at), ours: ours.length > 0, left: !ours.length && (named.length > 0 || scripts.some((x) => RUNS(x) && LIKE(x.code))) };
 }
 
 // Run as a command, also through a symlinked skills folder: Node loads this module from its real path, while

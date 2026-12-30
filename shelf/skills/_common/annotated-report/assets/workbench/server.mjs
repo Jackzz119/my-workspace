@@ -13,7 +13,7 @@ import { spawn } from 'node:child_process';
 import { nameOf, subject } from './text.js';
 import { markOf } from './states.mjs';
 import { look, presetOf } from './presets.mjs';
-import { HERE, allNotes, backup, changeNotes, everyNote, full as isFull, keep, openData, originalPath, previewPath, readIndex, readJson, readApprovals, readLocks, readNotes, saveNote, setApproval, setLock, soon, unreadable, writeJson } from './lib.mjs';
+import { HERE, TYPES, allNotes, backup, changeNotes, everyNote, full as isFull, keep, openData, originalPath, previewPath, readIndex, readJson, readApprovals, readLocks, readNotes, saveNote, setApproval, setLock, soon, unreadable, writeJson } from './lib.mjs';
 import { shellId } from './shells.mjs';
 import { plainTemplates, scriptsOf, topOf, withLayer } from '../inline.mjs';
 import { NOTE, noteId, tooLong } from './line.js';
@@ -22,12 +22,6 @@ import { readDecisions, shut } from './overview.mjs';
 import { answered, hash, holding, loose, underway } from './merge.mjs';
 import { pieces, readCrew, settings } from './crew.mjs';
 
-const TYPES = {
-    '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
-    '.json': 'application/json; charset=utf-8', '.md': 'text/plain; charset=utf-8', '.txt': 'text/plain; charset=utf-8', '.jsonl': 'text/plain; charset=utf-8', '.csv': 'text/plain; charset=utf-8', '.py': 'text/plain; charset=utf-8',
-    '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.svg': 'image/svg+xml', '.ico': 'image/x-icon',
-    '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf', '.otf': 'font/otf', '.wasm': 'application/wasm', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.wav': 'audio/wav', '.m4a': 'audio/mp4', '.mp4': 'video/mp4', '.webm': 'video/webm'
-};
 const SHELL = new Map([['/app.js', 'app.js'], ['/player.js', 'player.js'], ['/model.js', 'model.js'], ['/out.js', 'out.js'], ['/text.js', 'text.js'], ['/style.css', 'style.css'], ['/overview.js', 'overview.js'], ['/overview.css', 'overview.css'], ['/parts.js', 'parts.js'], ['/report.js', 'report.js'], ['/trail.js', 'trail.js'], ['/line.js', 'line.js'], ['/ways.js', 'ways.js'], ['/annotate.js', '../annotate.js']]);
 const ASSET = /^[0-9a-f]{16}\.\w{2,5}$/;
 const PLAIN = { 'content-type': 'text/plain; charset=utf-8' };
@@ -82,7 +76,7 @@ export function serve(dataDir) {
     };
     const own = new Set([`localhost:${port}`, `127.0.0.1:${port}`]);
     // What may stand in a frame: the playable builds of this machine; on a report's own page, that one report and nothing else
-    const csp = (frames) => `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; frame-src ${frames}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
+    const csp = (frames) => `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self'; connect-src 'self'; frame-src ${frames}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
     const builds = `http://localhost:* http://127.0.0.1:* http://*.localhost:${port}`;
     const frame = (res, req, frames) => file(req, res, path.join(HERE, 'index.html'), { 'content-security-policy': csp(frames), 'referrer-policy': 'no-referrer' });
     let index = { at: 0, value: null };
@@ -131,6 +125,23 @@ export function serve(dataDir) {
         for (const c of times.join()) h = (h * 31 + c.charCodeAt(0)) | 0;
         return (h >>> 0).toString(36);
     };
+    // what can be played: what the settings list, and before it whatever a line's register names that is not in there.
+    // For one that is in both, the register has the newer words and address, and says whether it can be played yet.
+    const demos = (config = openData(data.root).config) => {
+        const own = config.demos || [];
+        const told = (readJson(data.auto('now.json'), {}).lines || []).flatMap((l) => l.plays || []);
+        const place = (d) => d.url && d.url.replace('//localhost', '//127.0.0.1').replace(/[/]*([?#].*)?$/, '');
+        const same = (p, d) => p.name === d.name || (p.url && place(p) === place(d));
+        const bare = (url) => url.replace(/[?#].*$/, '');
+        const latest = (d) => {
+            const p = (d.url || d.making) && told.find((x) => same(x, d));
+            if (!p) return d;
+            const { url, making, ...rest } = d;
+            const panel = typeof p.panel === 'string' || p.panel === false ? p.panel : d.panel;
+            return { ...rest, ...(p.url ? { url: url && place(p) === place(d) ? url : bare(p.url) } : { making: p.making }), about: p.about || d.about, cover: p.cover || d.cover, ...(panel !== undefined && { panel }) };
+        };
+        return [...told.filter((p) => !own.some((d) => same(p, d))).map((p) => ({ ...p, told: true, ...(p.url && { url: bare(p.url) }) })), ...own.map(latest)];
+    };
     const idsIn = (value, out = new Set()) => {
         if (typeof value === 'string') ASSET.test(value) && out.add(value);
         else if (value && typeof value === 'object') for (const v of Object.values(value)) idsIn(v, out);
@@ -154,19 +165,31 @@ export function serve(dataDir) {
             for (const [k, v] of Object.entries(value)) k === 'prompt' || k === 'prompts' ? [].concat(v).forEach((p) => typeof p === 'string' && out.add(p)) : promptKeys(v, out);
         return out;
     };
+    // what a card has not caught up with: rows of a register that say something else since, files its model was made from.
+    // Worked out when asked for, so a card that has been put right is right at once.
+    const lagging = () => {
+        const { lines = [], old = [] } = readJson(data.auto('now.json'), {});
+        const rows = new Map(lines.flatMap((l) => l.done || []).map((d) => [d.at, d]));
+        return (c) => {
+            const late = Object.entries(c.rows || {}).filter(([at, mark]) => rows.has(at) && rows.get(at).mark !== mark).map(([at]) => ({ name: rows.get(at).name, issue: rows.get(at).issue, final: rows.get(at).final }));
+            const files = old.filter((o) => o.card === c.id).map((o) => o.file);
+            return { ...(late.length && { late }), ...(files.length && { old: files }) };
+        };
+    };
     // the pages of a report from before there were editions: their names only
     const pagesIn = (dir) => (fs.existsSync(dir) ? Object.fromEntries(fs.readdirSync(dir, { recursive: true }).filter((f) => /\.html?$/i.test(f)).map((f) => [f.split(path.sep).join('/'), ''])) : {});
     const boot = () => {
         everyNote(data); // unreadable: said so, before anything looks as if there were none
         const fresh = openData(data.root);
+        const behind = lagging();
         const auto = readJson(data.auto('standing.json'), {});
         const approved = readApprovals(data);
         const P = presetOf(fresh.config);
         const overview = fresh.config.overview ? answered(readJson(data.auto('overview.json'), null), readDecisions(data), fresh.config.overview.decide === true) || undefined : undefined;
         // closed while it runs: what was chosen until now does not wait there for the day they are opened again
         if (overview?.closed && readDecisions(data).some(loose)) data.soon(() => changeNotes(data, (_, all) => void (openData(data.root).config.overview?.decide === true || shut(all.decisions)))).catch(() => {});
-        const cards = fresh.cards().map((c) => ({ id: c.id, name: c.name || c.id, ...standing(P, c, auto, approved, overview?.things || []), group: c.group, repo: c.repo || fresh.config.repos?.[0]?.name || '', brief: c.brief, cover: c.cover, made: c.made?.kind, notes: c.notes || [], versions: (c.versions || []).length, latest: (c.versions || []).at(-1)?.when, hands: c.hands || pieces(c).filter((x) => x.kind === 'versions').at(-1)?.item.hands }));
-        const out = { overview, look: look(P), title: fresh.config.title, about: fresh.config.about, cards, demos: fresh.config.demos || [], reports: reportsOf(data).map((r) => ({ ...r, editions: r.editions.map(({ page, files, ...e }) => ({ ...e, pages: e.old ? pagesIn(oldDir(data, r.id)) : page && { 'index.html': page, ...Object.fromEntries(Object.entries(files || {}).filter(([, b]) => /\.html?$/.test(b))) } })) })), now: readJson(data.auto('now.json'), {}), rounds: readJson(data.auto('rounds.json'), []), tracks: readJson(data.auto('tracks.json'), []), parts: fresh.config.parts?.map(({ id, file, at, when, whole }) => ({ id, file, at, when, whole: at === 'card' && whole || undefined, data: at === 'card' ? undefined : readJson(data.auto(`parts/${id}.json`), null) })), say: !!fresh.config.notify, // it was set up to be told once: say on the page that nobody is any more
+        const cards = fresh.cards().map((c) => ({ id: c.id, name: c.name || c.id, ...standing(P, c, auto, approved, overview?.things || []), group: c.group, repo: c.repo || fresh.config.repos?.[0]?.name || '', brief: c.brief, cover: c.cover, made: c.made?.kind, ...behind(c), notes: c.notes || [], versions: (c.versions || []).length, latest: (c.versions || []).at(-1)?.when, hands: c.hands || pieces(c).filter((x) => x.kind === 'versions').at(-1)?.item.hands }));
+        const out = { overview, look: look(P), title: fresh.config.title, about: fresh.config.about, cards, demos: demos(fresh.config), panel: fresh.config.panel, reports: reportsOf(data).map((r) => ({ ...r, editions: r.editions.map(({ page, files, ...e }) => ({ ...e, pages: e.old ? pagesIn(oldDir(data, r.id)) : page && { 'index.html': page, ...Object.fromEntries(Object.entries(files || {}).filter(([, b]) => /\.html?$/.test(b))) } })) })), now: readJson(data.auto('now.json'), {}), rounds: readJson(data.auto('rounds.json'), []), tracks: readJson(data.auto('tracks.json'), []), parts: fresh.config.parts?.map(({ id, file, at, when, whole }) => ({ id, file, at, when, whole: at === 'card' && whole || undefined, data: at === 'card' ? undefined : readJson(data.auto(`parts/${id}.json`), null) })), say: !!fresh.config.notify, // it was set up to be told once: say on the page that nobody is any more
              notes: readNotes(data), locks: readLocks(data), crew: readCrew(data), ...settings(fresh.config) };
         return { rev: revision(), port, ...out, assets: sizes(out) };
     };
@@ -183,30 +206,58 @@ export function serve(dataDir) {
         const value = readJson(file);
         const used = prompts([...promptKeys(value)]);
         const code = readJson(data.auto('code.json'), {})[id] || {};
-        return { card: value, prompts: used, code, assets: sizes([value, used]) };
+        return { card: value, prompts: used, code, ...lagging()(value), assets: sizes([value, used]) };
     };
     const alive = (url) =>
         new Promise((ok) => {
-            const { hostname, port: p } = new URL(url);
-            const socket = net.connect({ host: hostname === 'localhost' ? '127.0.0.1' : hostname, port: p || 80, timeout: 600 });
+            if (!URL.canParse(url)) return ok(false); // typed by hand: a wrong one is not up, and the others are still looked at
+            const { protocol, hostname, port: p } = new URL(url);
+            const socket = net.connect({ host: hostname === 'localhost' ? '127.0.0.1' : hostname.replace(/^\[|\]$/g, ''), port: p || (protocol === 'https:' ? 443 : 80), timeout: 600 });
             const end = (v) => (socket.destroy(), ok(v));
             socket.on('connect', () => end(true)).on('error', () => end(false)).on('timeout', () => end(false));
         });
 
     // ---- reading the project again, only while someone has the page open ----
     let refreshed = 0; // not since this opened: whoever looks first sets off a reading
+    let glanced = 0; // who is at what and what they have so far: looked at more often than the rest, and in a second or two
     let running = null;
-    const refresh = () =>
-        (running ||= new Promise((ok) => {
-            refreshed = Date.now();
-            const child = spawn(process.execPath, [path.join(HERE, 'wb.mjs'), 'refresh', '--data', data.root], { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
+    const failed = {}; // why the last look of each kind came to nothing, if it did: the page goes on showing what was read before
+    const start = (quick) =>
+        new Promise((ok) => {
+            glanced = Date.now();
+            if (!quick) refreshed = glanced;
+            const child = spawn(process.execPath, [path.join(HERE, 'wb.mjs'), 'refresh', ...(quick ? ['--quick'] : []), '--data', data.root], { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
             let err = '';
             child.stderr.on('data', (d) => (err = (err + d).slice(-2000)));
-            child.on('error', (e) => ((running = null), ok({ ok: false, error: e.message })));
-            child.on('close', (code) => ((running = null), ok({ ok: code === 0, error: err.trim() })));
-        }));
-
-    const due = () => { if (Date.now() - refreshed > (data.config.everySeconds || 120) * 1000) refresh(); };
+            const end = (error) => {
+                running = null;
+                failed[quick ? 'quick' : 'whole'] = error;
+                if (!quick && !error) failed.quick = ''; // a whole one begins with all that a quick one reads
+                ok({ ok: !error, error });
+            };
+            child.on('error', (e) => end(e.message));
+            child.on('close', (code) => end(code === 0 ? '' : err.trim() || `退出码 ${code}`));
+        });
+    const refresh = async (quick) => {
+        while (!quick && running?.quick) await running; // a short look that is on its way is not what was asked for
+        return (running ||= Object.assign(start(quick), { quick }));
+    };
+    // is there anything a short look would read: a command that says who is at what, or registers
+    const short = () => {
+        try {
+            const { work, lines } = openData(data.root).config;
+            return !!(work?.command || lines?.registers?.length);
+        } catch {
+            return false; // being written this moment
+        }
+    };
+    // the short look first: whoever opens the page after hours sees who is doing what within seconds, and the long one follows
+    const due = () => {
+        const late = (at, seconds) => Date.now() - at > seconds * 1000;
+        const whole = late(refreshed, data.config.everySeconds || 120);
+        if (late(glanced, data.config.quickSeconds || 30) && short()) refresh(true);
+        if (whole) refresh();
+    };
 
     // Nobody is told of a note or a choice: they wait here until the reader says, where the two of them talk, that it is ready.
 
@@ -262,6 +313,8 @@ export function serve(dataDir) {
         if (via) Object.assign(next, { via: '报告', report: via, ...(report.editions.some((e) => e.n === from.on) ? { on: from.on } : {}), addr: next.addr?.startsWith(`报告/${via}/`) ? next.addr : allNotes(data).find((n) => n.id === id)?.addr || `报告/${via}/整份` }), delete next.thing;
         next.saved = new Date().toISOString();
         if (Array.isArray(from.imgs)) next.imgs = from.imgs.filter((v) => ASSET.test(v)).slice(0, 6);
+        // the pictures it was written on: kept as long as it is, whatever has come to stand in that place since
+        if (Array.isArray(from.pics)) next.pics = from.pics.filter((v) => typeof v === 'string' && ASSET.test(v)).slice(0, 12);
         const base = said(from.base);
         const got = await data.soon(() => changeNotes(data, (notes) => {
             const old = notes.find((n) => n.id === id);
@@ -342,7 +395,7 @@ export function serve(dataDir) {
         fs.mkdirSync(data.library, { recursive: true });
         fs.writeFileSync(temp, bytes);
         try {
-            const { ids, problems } = await soon(data.library, () => keep(data.library, [{ file: temp, name: '批注附图' }]));
+            const { ids, problems } = await soon(data.library, () => keep(data.library, [{ file: temp, name: '批注附图', stay: true }]));
             if (!ids[0]) return send(res, 400, { error: problems.join('；') });
             send(res, 200, { id: ids[0] });
         } finally {
@@ -367,8 +420,8 @@ export function serve(dataDir) {
             const full = inside(path.join(data.library, 'demos', demo[1]), where.endsWith('/') ? where + 'index.html' : where);
             const report = full && (openData(data.root).config.demos || []).find((d) => d.id === demo[1] && d.kind === 'report');
             if (report) return send(res, 200, `<!doctype html><meta charset="utf-8"><title>${report.id}</title><body style="font:16px/1.7 system-ui;padding:24px"><script>${piece('moved.js', { __PORT__: port, __ID__: report.id })}</script>`, TYPES['.html']);
-            // a build with a debug panel opens with it folded: the setting names the button to press
-            const fold = full && /\.html$/.test(full) && url.searchParams.has('debug') && (openData(data.root).config.demos || []).find((d) => d.id === demo[1])?.fold;
+            // a build with a debug panel opens with it folded, unless the panel is what was asked for: the setting names the button to press
+            const fold = full && /\.html$/.test(full) && url.searchParams.has('debug') && !url.searchParams.has('unfold') && (openData(data.root).config.demos || []).find((d) => d.id === demo[1])?.fold;
             if (fold && req.method === 'GET') return send(res, 200, fs.readFileSync(full, 'utf8') + `<script>{const t=setInterval(()=>{const b=document.querySelector(${JSON.stringify(fold).replace(/</g, '\\u003c')});if(b){clearInterval(t);b.click()}},100);setTimeout(()=>clearInterval(t),2e4)}</script>`, TYPES['.html']);
             return full ? file(req, res, full) : send(res, 404, '没有', 'text/plain; charset=utf-8');
         }
@@ -428,11 +481,11 @@ export function serve(dataDir) {
         if (SHELL.has(where)) return file(req, res, path.join(HERE, SHELL.get(where)));
         if (where === '/api/rev') {
             due();
-            return send(res, 200, { rev: revision(), refreshing: !!running, shell, newer: newer(), unread: !!unreadable(data) });
+            return send(res, 200, { rev: revision(), refreshing: !!running, failed: failed.whole || failed.quick, shell, newer: newer(), unread: !!unreadable(data) });
         }
         // which project's workbench this is: how the command tells an open one from anything else on the port
         if (where === '/api/who') return send(res, 200, { workbench: 1, data: hash(fs.realpathSync(data.root)), pid: process.pid, shell });
-        if (where === '/api/boot') return due(), send(res, 200, { ...boot(), refreshing: !!running, shell, newer: newer() });
+        if (where === '/api/boot') return due(), send(res, 200, { ...boot(), refreshing: !!running, failed: failed.whole || failed.quick, shell, newer: newer() });
         if (where === '/api/notes') return send(res, 200, readNotes(data));
         if (where === '/api/makers') {
             const cards = openData(data.root).cards();
@@ -444,12 +497,19 @@ export function serve(dataDir) {
             return send(res, 200, { events: events.sort((a, b) => (a.at < b.at ? -1 : 1)), assets: sizes(events) });
         }
         if (where === '/api/alive') {
-            const live = (openData(data.root).config.demos || []).filter((d) => d.url);
+            const live = demos().filter((d) => d.url);
             return send(res, 200, Object.fromEntries(await Promise.all(live.map(async (d) => [d.id, await alive(d.url)]))));
         }
         if (where.startsWith('/api/card/')) {
             const found = card(where.slice(10));
             return found ? send(res, 200, found) : send(res, 404, { error: '没有这张卡' });
+        }
+        // a clip somebody is working on, straight from where it lies: only the ones the last look found
+        if (where.startsWith('/live/')) {
+            const films = readJson(data.auto('films.json'), {});
+            const at = Object.hasOwn(films, where.slice(6)) && films[where.slice(6)];
+            // the look follows no links; one put in its place since then is not followed either
+            return at && !fs.lstatSync(at, { throwIfNoEntry: false })?.isSymbolicLink() ? file(req, res, at) : send(res, 404, '这段已经换成新的了', 'text/plain; charset=utf-8');
         }
         const asset = /^\/(a|p|_blob)\/([^/]+)$/.exec(where);
         if (asset && ASSET.test(asset[2])) {
@@ -468,7 +528,7 @@ export function serve(dataDir) {
         });
     });
     server.on('error', (err) => {
-        console.error(err.code === 'EADDRINUSE' ? `端口 ${port} 已经有人在用：工作台多半已经开着，直接打开 http://localhost:${port}/` : err.message);
+        console.error(err.code === 'EADDRINUSE' ? `端口 ${port} 已经有人在用：多半是页面已经开着，直接打开 http://localhost:${port}/` : err.message);
         process.exit(1);
     });
     // Copies of the notes: one at the start, then whenever they have changed since the last. The commands keep their own.
@@ -487,7 +547,7 @@ export function serve(dataDir) {
     setInterval(copy, +process.env.WB_BACKUP_MS || 600e3).unref();
     server.listen(port, '127.0.0.1', () => {
         writeJson(data.auto('serve.json'), { pid: process.pid, port, at: new Date().toISOString() }); // for `wb stop`, so that nobody has to guess
-        console.log(`工作台开着：http://localhost:${port}/`);
+        console.log(`页面开着：http://localhost:${port}/`);
     });
     return server;
 }

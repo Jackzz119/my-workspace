@@ -16,7 +16,7 @@ const ONE = 60;
 const ALL = 500;
 const FAT = 5;
 const MANY = 200; // scripts in a page: the header that lets them run grows with each, and WebKit gives up near 290
-const WEEK = 7 * 864e5;
+export const WEEK = 7 * 864e5;
 const PAGE = /\.html?$/i;
 const MEDIA = /\.(png|jpe?g|webp|gif|svg|mp4|webm|mp3|m4a|ogg|wav|woff2?|pdf)$/i;
 export const BLOB = /^[0-9a-f]{16}\.\w{2,5}$/;
@@ -106,7 +106,7 @@ export function takeIn(data, id, from) {
         const content = fs.readFileSync(file);
         const blob = blobOf(content, path.extname(name));
         // what is there already is counted in what there is, and what this page has twice is stored once
-        if (!there(data, id, blob, bytes) && (room -= bytes) < 0) throw new Error(`这份报告所有期的图和短片加起来超过 ${ALL} MB 了。先跑 wb clean 看有没有能删的`);
+        if (!there(data, id, blob, bytes) && (room -= bytes) < 0) throw new Error(`这份报告所有期的图和短片加起来超过 ${ALL} MB 了，这一版的工作台还不能删旧的。把图和短片压小，或者另开一份报告`);
         files[name] = store(data, id, content, '', blob);
         sizes[files[name]] = bytes;
     }
@@ -257,25 +257,25 @@ export function markLost(data, reports = {}) {
     return out;
 }
 
-// ---- cleaning up: only when asked, and only what nothing has pointed at for a week ----
+// ---- what nothing points at any more: only listed ----
 const signFile = (data) => path.join(reportsDir(data), 'used-by.json');
 const sign = (data) => {
     const list = readJson(signFile(data), []);
     const me = path.resolve(data.home || data.root);
     if (!list.includes(me)) writeJson(signFile(data), [...list, me]);
 };
-export function unused(data, { drop = false, now = Date.now() } = {}) {
+export function unused(data, { now = Date.now() } = {}) {
     return step(data, () => {
         const used = new Set();
         const take = (file) => { for (const [id, r] of Object.entries(readJson(file).reports || {})) for (const e of r.editions) for (const b of blobsOf(e)) used.add(`${id}/${b}`); };
-        // whatever cannot be read might be the one that needs a file: then nothing goes
+        // whatever cannot be read might be the one that needs a file: then there is no list
         const { copies: books, unreadable } = allBackups(data); // every project's that uses this library
-        if (unreadable.length) throw new Error(`有批注文件以前坏过，坏的那份留在这里，读不出它还要哪些图和短片：\n${unreadable.map((f) => `  ${f}`).join('\n')}\n一个也没删。看过、确定不要它了，把它挪走再来`);
+        if (unreadable.length) throw new Error(`有批注文件以前坏过，坏的那份留在这里，读不出它还要哪些图和短片：\n${unreadable.map((f) => `  ${f}`).join('\n')}\n没法列。看过、确定不要它了，把它挪走再来`);
         for (const root of readJson(signFile(data), [])) {
-            if (!fs.existsSync(path.join(root, 'workbench.json'))) throw new Error(`${root} 也用这个素材库，现在读不到它，不知道它还要哪些。一个也没删`);
+            if (!fs.existsSync(path.join(root, 'workbench.json'))) throw new Error(`${root} 也用这个素材库，现在读不到它，不知道它还要哪些，没法列`);
             if (fs.existsSync(path.join(root, 'notes.json'))) books.push(path.join(root, 'notes.json'));
         }
-        for (const f of books) try { take(f); } catch (err) { throw new Error(`这一份读不出来，不知道它还要哪些。一个也没删：${err.message}`); }
+        for (const f of books) try { take(f); } catch (err) { throw new Error(`这一份读不出来，不知道它还要哪些，没法列：${err.message}`); }
         const log = path.join(reportsDir(data), 'unused.json');
         const since = readJson(log, {});
         const next = {};
@@ -284,12 +284,8 @@ export function unused(data, { drop = false, now = Date.now() } = {}) {
             for (const blob of fs.readdirSync(path.join(reportsDir(data), id, 'files'))) {
                 const key = `${id}/${blob}`;
                 if (used.has(key)) continue;
-                const file = blobPath(data, id, blob);
-                const old = now - (since[key] ?? now) >= WEEK;
-                const bytes = fs.statSync(file).size;
-                if (old && drop) fs.rmSync(file, { force: true });
-                else next[key] = since[key] ?? now;
-                out.push({ key, bytes, since: since[key] ?? now, old });
+                next[key] = since[key] ?? now;
+                out.push({ key, bytes: fs.statSync(blobPath(data, id, blob)).size, since: next[key] });
             }
         writeJson(log, next);
         return out;
