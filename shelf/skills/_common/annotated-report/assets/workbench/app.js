@@ -190,7 +190,7 @@ function approveButton(c) {
         s.approved && !on && h('small', null, `${stamp(s.approved.at)} 认可过，后来又改了`));
 }
 // the parts of a line that nobody has tried from end to end yet: the two steps worth most are past that
-const left = (p) => p.parts.filter((x) => !p.counts.slice(0, 2).some(([s]) => s === x.state)).map((x) => `${x.name}（${x.state === p.counts[2]?.[0] ? '在做' : x.state}）`).join('、');
+const left = (p) => p.parts.filter((x) => !p.counts.slice(0, 2).some(([s]) => s === x.state)).map((x) => `${x.name}（${x.state}）`).join('、');
 // how far a round, or another line of work, has come: one bar, a part for each step
 function bar(p, name, open) {
     return h('div', { class: 'progress', 'data-anchor': `进度/${p.name}` },
@@ -423,7 +423,7 @@ function notesList() {
     if (!boot.notes.length) return [empty('还没有批注。点右下角「批注」，再点页面上任何一处就能写。'), whole, locks];
     const sorted = [...boot.notes].sort((a, b) => (a.state === 'done') - (b.state === 'done') || (b.pos || 0) - (a.pos || 0));
     return [whole, locks, h('ul', { class: 'list' }, sorted.map((n) => h('li', null,
-        h('div', { class: 'row' }, h('span', { class: `state ${n.state === 'done' ? 'ok' : n.who ? 'live' : ''}` }, n.state === 'done' ? '处理过，看看对不对' : n.who ? `${n.who} 在改` : '等处理'), n.tag && h('b', null, n.tag), n.plan && h('span', { class: 'chip' }, n.plan === 'next' ? W().next : W().now), n.view ? h('a', { href: n.view }, n.addr || '整体留言') : n.addr || '整体留言', h('small', null, ago(n.at))),
+        h('div', { class: 'row' }, h('span', { class: `state ${n.state === 'done' ? 'ok' : n.who ? 'live' : ''}` }, n.state === 'done' ? '处理过，看看对不对' : n.who ? `${n.who} 在改` : '等处理'), n.tag && h('b', null, n.tag), n.plan && h('span', { class: 'chip' }, n.plan === 'next' ? W().next : W().now), n.view ? h('a', { href: viewOf(n) }, n.addr || '整体留言') : n.addr || '整体留言', h('small', null, ago(n.at))),
         n.note && n.note !== n.tag && h('p', null, n.note),
         n.reply && h('p', { class: 'reply' }, `回复：${n.reply}`))))];
 }
@@ -926,7 +926,9 @@ function overviewPage(id) {
     });
     over.notes(boot.notes);
     over.update(boot.overview);
-    return [bars(), box, partsAt('overview').map((p) => p.box)];
+    // The page opens with what waits for the reader. How far each line has come stands behind all of that, and only where
+    // there is no page 「现在」, which draws every one of these bars itself.
+    return [box, !entries().includes('now') && bars(), partsAt('overview').map((p) => p.box)];
 }
 
 // ---- the project's own components: named in its settings, each in a box of its own ----
@@ -1250,7 +1252,7 @@ const notes = {
         // it is written once the workbench says so: the page catching up after that is another matter
         const caught = (got) => afterWrite().then(() => got, () => got);
         const ask = (method, value) => api(`/api/notes/${id}`, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(value) }).then(caught);
-        const at = (n) => (n.path ? n.loc || (!n.view || same(n.view) ? placeOf(n.path) : '页面') : '');
+        const at = (n) => (n.path ? n.loc || (!n.view || same(viewOf(n)) ? placeOf(n.path) : '页面') : '');
         return { set: (n, more) => ask('PUT', { ...n, ...more, addr: at(n), view: n.view || pinned(true), pics: n.pics || picturesAt(n.path) }), update: (n) => ask('PUT', n), delete: (more) => ask('DELETE', more || {}) };
     }
 };
@@ -1259,6 +1261,7 @@ window.claude = {
 };
 // the address of the view on screen with its version spelled out: 「the latest」 is another one after the next version
 // timed: with the moment a clip stands at
+// At the bare address, with nothing after the #, that is the first page of all, by its name
 const pinned = (timed) => {
     const [id, slot, a, b] = route.args;
     const card = route.page === 'card' && cards[id]?.card;
@@ -1269,8 +1272,10 @@ const pinned = (timed) => {
         return link('card', id, slot, (a || card[slot][0].name).split('@')[0] + (at ? `@${at.s.toFixed(2)}` : ''));
     }
     const layer = card && slot === 'layers' && b && !b.includes('@') && card.layers.sets[a]?.find((l) => l.name === b);
-    return layer ? link('card', id, slot, a, `${b}@${layer.versions.length}`) : location.hash || '#/now';
+    return layer ? link('card', id, slot, a, `${b}@${layer.versions.length}`) : location.hash.length > 2 ? location.hash : link(route.page, ...route.args);
 };
+// Notes from before that was so: written there on a thing of the overview, and put down under 「现在」
+const viewOf = (n) => (n.thing && n.view === '#/now' ? link('overview') : n.view);
 const clipOf = (view) => /\/(?:motions|effects)\/[^@]*@([\d.]+)$/.exec(view)?.[1];
 const same = (view) => {
     const v = decodeURIComponent(view);
@@ -1392,15 +1397,15 @@ script.onload = () => {
     window.__annotate.view = () => pinned(true);
     // the number a thing has now: two of them were found to be one, or it was given another
     window.__annotate.today = (id) => { const to = boot.overview?.moved || {}; for (let i = 0; to[id] && i < 9; i++) id = to[id]; return id; };
-    window.__annotate.here = (n) => !n.view || same(n.view);
+    window.__annotate.here = (n) => !n.view || same(viewOf(n));
     window.__annotate.find = (n) => {
-        if (!n.view || same(n.view)) {
+        if (!n.view || same(viewOf(n))) {
             const s = n.view && clipOf(decodeURIComponent(n.view));
             if (s) seekTo(+s);
             return false;
         }
         pendingJump = n.id;
-        location.hash = n.view;
+        location.hash = viewOf(n);
         return true;
     };
     window.__annotate.repaint();

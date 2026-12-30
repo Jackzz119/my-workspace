@@ -106,24 +106,26 @@ const HELP = `工作台的命令。--data 指项目的数据目录，不写就�
   init <目录> --title 名 --library 素材库目录               给一个新项目建数据目录`;
 
 const [command = 'help', ...rest] = process.argv.slice(2);
+// Nothing stands after these. `--file` is one of them only where it asks for a file to be made; anywhere else it names one.
+const alone = (name) => ['preview', 'all', 'json', 'over-lock', 'here', 'yes', 'quick'].includes(name) || (name === 'file' && ['overview', 'report'].includes(command));
 const opts = {};
 const args = [];
-for (let i = 0; i < rest.length; i++) {
-    if (!rest[i].startsWith('--')) args.push(rest[i]);
-    else {
-        const name = rest[i].slice(2);
-        const value = ['preview', 'all', 'json', 'over-lock', 'file', 'here', 'yes', 'quick'].includes(name) ? true : rest[++i];
-        if (value === undefined) fail(`--${name} 后面少了内容`);
-        if (['option', 'code', 'hand', 'checked', 'with', 'but', 'line'].includes(name)) (opts[name] ||= []).push(value);
-        else opts[name] = value;
-    }
-}
 // Inside a command it is thrown, so that whatever lock is held is let go on the way out; said and ended with 1 at the bottom
 let atWork = false;
 function fail(text) {
     if (atWork) throw new Error(text);
     console.error(text);
     process.exit(1);
+}
+for (let i = 0; i < rest.length; i++) {
+    if (!rest[i].startsWith('--')) args.push(rest[i]);
+    else {
+        const name = rest[i].slice(2);
+        const value = alone(name) ? true : rest[++i];
+        if (value === undefined) fail(`--${name} 后面少了内容`);
+        if (['option', 'code', 'hand', 'checked', 'with', 'but', 'line'].includes(name)) (opts[name] ||= []).push(value);
+        else opts[name] = value;
+    }
 }
 const findData = () => {
     if (opts.data) return opts.data;

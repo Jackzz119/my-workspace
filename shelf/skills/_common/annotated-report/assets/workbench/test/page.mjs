@@ -4,7 +4,9 @@
 //   job  { view, notes }                       the overview alone, from the list as the page gets it
 //        { boot, cards, parts, pages }         the whole page (app.js), told what the server would say
 //        { from, parts, pages: 'all' }         the same, asking a workbench that runs; reads only
-// Prints { pages: [{ at, text, anchors, labels, wrong }], errors }
+//   A page named '' is the bare address, with nothing after the #. `write`: { on, note } writes one on what `on` finds there,
+//   as the note layer hands it over; `wrote` is what would have been put down.
+// Prints { pages: [{ at, text, anchors, labels, wrong }], errors, wrote }
 import fs from 'node:fs';
 import { registerHooks } from 'node:module';
 import path from 'node:path';
@@ -88,6 +90,7 @@ console.error = (...a) => errors.push(a.map(said).join(' '));
 process.on('unhandledRejection', (e) => errors.push(said(e)));
 const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const pages = [];
+let wrote;
 const look = (at, root, wrong) => pages.push({
     at, text: root.textContent, wrong: wrong && said(wrong),
     anchors: root.querySelectorAll('[data-anchor]').map((e) => e.dataset.anchor), labels: root.querySelectorAll('[aria-label]').map((e) => e.getAttribute('aria-label')), hrefs: root.querySelectorAll('a[href]').map((e) => e.getAttribute('href'))
@@ -116,14 +119,16 @@ if (job.view) {
     if (job.parts) registerHooks({ resolve: (what, ctx, next) => (what.startsWith('/parts/') ? { url: pathToFileURL(path.join(job.parts, what.slice(7))).href, shortCircuit: true } : next(what, ctx)) });
     const real = globalThis.fetch;
     const answer = (v) => ({ ok: true, status: 200, json: async () => structuredClone(v), text: async () => JSON.stringify(v) });
-    globalThis.fetch = async (u, { method = 'GET', headers } = {}) => {
+    const sent = [];
+    globalThis.fetch = async (u, { method = 'GET', headers, body } = {}) => {
+        if (method === 'PUT' && job.write && u.startsWith('/api/notes/')) return sent.push({ ...JSON.parse(body), id: u.split('/').at(-1), state: 'open' }), answer({ ok: true });
         if (method !== 'GET') throw new TypeError('只读');
         if (job.from) return real(job.from + u, { headers });
         const id = /^\/api\/card\/(.+)$/.exec(u)?.[1];
-        return u === '/api/boot' ? answer(job.boot) : id ? answer({ prompts: {}, code: {}, assets: {}, ...job.cards?.[decodeURIComponent(id)] }) : answer({});
+        return u === '/api/boot' ? answer(job.boot) : u === '/api/notes' ? answer([...(job.boot.notes || []), ...sent]) : id ? answer({ prompts: {}, code: {}, assets: {}, ...job.cards?.[decodeURIComponent(id)] }) : answer({});
     };
     const list = job.pages === 'all' ? ['overview', 'assets', 'report'] : job.pages;
-    location.hash = `#/${list[0]}`;
+    location.hash = list[0] && `#/${list[0]}`;
     let wrong;
     await load('app.js').catch((err) => (wrong = err));
     const all = job.pages === 'all' && !wrong ? [...list, ...(await (await fetch('/api/boot')).json()).cards.map((c) => `card/${c.id}`)] : list;
@@ -137,5 +142,13 @@ if (job.view) {
         await wait(at.startsWith('card/') ? 60 : 20); // the project's components come a moment later
         look(at, main, wrong);
     }
+    if (job.write) {
+        globalThis.__annotate = { repaint() {} };
+        document.querySelectorAll('script').at(-1).onload();
+        const el = main.querySelector(job.write.on), more = __annotate.about(el), { thing, was } = __annotate.extra(more).read();
+        const notes = (await window.claude.use('db')).collection();
+        await notes.doc('note0001').set({ kind: 'e', note: job.write.note, quote: '', loc: more.loc, path: more.path, thing, was, view: __annotate.view() });
+        wrote = { ...sent[0], here: __annotate.here(sent[0]), old: __annotate.here({ ...sent[0], view: '#/now' }), shown: el.textContent.includes(job.write.note) };
+    }
 }
-process.stdout.write(JSON.stringify({ pages, errors }), () => process.exit(0));
+process.stdout.write(JSON.stringify({ pages, errors, wrote }), () => process.exit(0));

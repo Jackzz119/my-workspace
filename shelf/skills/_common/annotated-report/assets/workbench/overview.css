@@ -6,8 +6,8 @@
 .snap{font-weight:600}
 .lanes{display:grid;gap:26px 28px;grid-template-columns:minmax(0,5fr) minmax(280px,2fr);align-items:start}
 .lane,.beside{min-width:0}.beside{display:grid;gap:22px;align-content:start}
-/* Two columns, each as long as its own. What stands beside is written after the first lane, as it is read and as a phone shows
-   it, and spans every row there is; the last one takes whatever it is longer by, so that no lane is pushed down. */
+/* Two columns, each as long as its own. What stands beside is written after what waits for the reader and what is being done,
+   as it is read and as a phone shows it, and spans every row there is; the last one takes whatever it is longer by, so that no lane is pushed down. */
 @media (min-width:1101px){.lanes{row-gap:0;grid-template-rows:repeat(6,auto) 1fr}.lanes>.lane{grid-column:1;margin-bottom:26px}.beside{grid-column:2;grid-row:1/8}}
 .lane h2{display:inline-flex;align-items:baseline;gap:8px;position:relative}.lane .n{font-size:14px;font-weight:500;color:var(--mute);font-variant-numeric:tabular-nums}
 .lane>summary{color:var(--fg);border-top:1px solid var(--line);padding:12px 0}

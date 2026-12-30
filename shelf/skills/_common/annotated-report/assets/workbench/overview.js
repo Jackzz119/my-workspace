@@ -331,7 +331,7 @@ export function mount(root, { mode = 'live', now: tick = Date.now, decide = asyn
     const facts = h('ul', { class: 'facts-strip', 'aria-label': '环境' });
     root.classList.add('overview');
     let say = h('p');
-    root.replaceChildren(top, say, jumps, h('div', { class: 'lanes' }, boxes.you.el, h('div', { class: 'beside' }, facts, boxes.bad.el), boxes.doing.el, boxes.hold.el, boxes.path.el, boxes.queue.el, boxes.done.el));
+    root.replaceChildren(top, say, jumps, h('div', { class: 'lanes' }, boxes.you.el, boxes.doing.el, h('div', { class: 'beside' }, facts, boxes.bad.el), boxes.hold.el, boxes.path.el, boxes.queue.el, boxes.done.el));
 
     function count() {
         const n = data.things.filter((t) => t.lane === 'you' && !t.answer).length;
@@ -343,7 +343,7 @@ export function mount(root, { mode = 'live', now: tick = Date.now, decide = asyn
         say.replaceWith(line);
         say = line;
         const many = { you: n, bad: data.things.filter((t) => t.lane === 'bad').length, doing: data.things.filter((t) => t.lane === 'doing' && !t.left).length };
-        jumps.replaceChildren(...Object.entries({ you: '等你定', bad: '出问题', doing: '在做' }).map(([id, name]) => h('button', { onclick: () => { const to = boxes[id].el.hidden ? top : boxes[id].el; to.tabIndex = -1; to.scrollIntoView({ block: 'start' }); to.focus({ preventScroll: true }); } }, h('b', null, many[id]), ` ${name}`)));
+        jumps.replaceChildren(...Object.entries({ you: '等你定', doing: '在做', bad: '出问题' }).map(([id, name]) => h('button', { onclick: () => { const to = boxes[id].el.hidden ? top : boxes[id].el; to.tabIndex = -1; to.scrollIntoView({ block: 'start' }); to.focus({ preventScroll: true }); } }, h('b', null, many[id]), ` ${name}`)));
     }
     function draw() {
         count();

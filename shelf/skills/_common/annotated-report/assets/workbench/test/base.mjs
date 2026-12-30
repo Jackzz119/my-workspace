@@ -60,6 +60,9 @@ const listOf = (r) => /cleanup[\\/]([0-9a-f]{6})\.html/.exec(r.out)?.[1];
 const treeOf = (dir) => fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => path.join(e.parentPath, e.name)).sort().map((f) => `${f} ${createHash('sha256').update(fs.readFileSync(f)).digest('hex')}`).join('\n');
 const note = (id, more = {}) => ({ id, state: 'open', kind: 'e', addr: '猫/版本/一', note: `意见 ${id}`, at: new Date().toISOString(), ...more });
 
+// pages drawn into plain objects by page.mjs, from what is given to it
+const drawn = (job) => { const at = path.join(top, 'draw.json'); write(at, job); const r = spawnSync(process.execPath, [path.join(path.dirname(fileURLToPath(import.meta.url)), 'page.mjs'), path.join(ASSETS, 'workbench'), at], { encoding: 'utf8', env, maxBuffer: 2 ** 26 }); try { return JSON.parse(r.stdout); } catch { return { pages: [{ wrong: r.stderr, text: '', anchors: [], labels: [], hrefs: [], things: {} }], errors: [r.stderr] }; } };
+
 // the port, seen from outside; a connection of its own each time: a command run here holds this process up for long enough that one kept from before has been closed meanwhile
 const call = (where, { method = 'GET', headers = {}, body } = {}) => new Promise((ok) => {
     const r = http.request({ host: '127.0.0.1', port, path: where, method, agent: false, headers: { host: `localhost:${port}`, ...headers } }, (res) => { const parts = []; res.on('data', (d) => parts.push(d)); res.on('end', () => ok({ code: res.statusCode, head: res.headers, rules: res.rawHeaders.filter((_, i, all) => i % 2 && /^content-security-policy$/i.test(all[i - 1])), body: Buffer.concat(parts) })); });
@@ -739,8 +742,6 @@ const groups = {
         process.kill(o.pid); await until(closed);
     },
     async '没有名字的事'() {
-        const dir = path.join(ASSETS, 'workbench'), at = path.join(top, 'draw.json');
-        const drawn = (job) => { write(at, job); const r = spawnSync(process.execPath, [path.join(path.dirname(fileURLToPath(import.meta.url)), 'page.mjs'), dir, at], { encoding: 'utf8', env, maxBuffer: 2 ** 26 }); try { return JSON.parse(r.stdout); } catch { return { pages: [{ wrong: r.stderr, text: '', anchors: [], labels: [], hrefs: [], things: {} }], errors: [r.stderr] }; } };
         const site = 'https://t.test/browse/', to = (key) => ({ text: key, href: site + key }), now = new Date().toISOString();
         const list = (things, more = {}) => ({ format: 1, at: now, to: '甲', refs: [{ find: 'PROJ-\\d+', href: `${site}$&` }], tracks: { ticket: { title: '走到哪了', unit: '张', steps: ['开发', 'dev'] } }, sources: [{ id: 'a', name: '甲', ok: true, at: now }], facts: [], things, ...more });
         const times = (text, word) => text.split(word).length - 1;
@@ -785,6 +786,26 @@ const groups = {
         is('整页：没有一处 undefined', all.pages.length === 4 && !/undefined/.test(JSON.stringify(all.pages)), /.{40}undefined.{30}/.exec(JSON.stringify(all.pages))?.[0]);
         boot.cards.push({ ...boot.cards[0], id: 'bad', name: '坏卡', known: null }); boot.reports.push({ id: 'odd', name: '坏报告' }); all = drawn({ boot, cards, pages: ['overview', 'assets', 'report'] });
         is('单子页、报告页：坏了一张或一份，别的照列', all.pages.length === 3 && all.pages.every((x) => !x.wrong) && /一张卡/.test(all.pages[1].text) && /显示不出来/.test(all.pages[1].text) && /一份/.test(all.pages[2].text) && /显示不出来/.test(all.pages[2].text), JSON.stringify(all.pages.map((x) => x.wrong || x.text.slice(0, 200))));
+    },
+    // What the page opens with is what waits for the reader, and what is written on it belongs to it.
+    async '打开先看到等你定的'() {
+        const p = project(); const parts = ['首页', '结算'];
+        write(path.join(p.root, 'line.md'), '# 线\n\n## 做到哪了\n\n| 块 | 走到哪一步 | 一句话 |\n|---|---|---|\n| 首页 | 验过 | 好了 |\n| 结算 | 接进游戏了 | 没有人在做，等你决定 |\n');
+        p.set((c) => { c.tracks = [{ name: '甲线', file: 'line.md', heading: '## 做到哪了', parts }]; });
+        say(p, 'a', [item('e-3', { title: '出了问题的', lane: 'bad', ask: undefined }), item('e-2', { title: '有人在做的', lane: 'doing', ask: undefined }), item('e-1', { title: '要你定的' })]);
+        const r = p.wb('refresh'); const o = await opened(p), boot = JSON.parse(String((await call('/api/boot')).body)); process.kill(o.pid); await until(closed);
+        const [BAR, times] = ['大约 80%', (text, word) => text.split(word).length - 1]; const without = (...names) => ({ ...boot, look: { ...boot.look, pages: boot.look.pages.filter((x) => !names.includes(x)) } });
+        const both = drawn({ boot, pages: ['overview', 'now'] }), [over, now] = both.pages.map((x) => x.text);
+        is('有「现在」页的：进度条在那边画一次，总览上不再画', r.ok && !both.errors.length && times(now, BAR) === 1 && over.includes('要你定的') && !over.includes(BAR) && !over.includes('首页'), `${r.out}\n${over}\n${now}`);
+        const one = drawn({ boot: without('now'), pages: ['overview'] }).pages[0].text, order = ['要你定的', '有人在做的', '出了问题的', BAR].map((x) => one.indexOf(x));
+        is('没有那一页的：进度条画在总览最后，前面先是等你定的，再是在做的', order.every((at, i) => at > (order[i - 1] ?? -1)), `${order} ${one}`);
+        is('还差的那一块，写它本来的那一步，不说成在做', now.includes('结算（接进游戏了）') && !/（在做）/.test(now), now);
+        // written at the bare address, with nothing after the #, the first page of all
+        const write1 = (boot, more = {}) => drawn({ boot, pages: [''], write: { on: '#t-e-1', note: '换一版', ...more } }); const root = write1(boot);
+        is('直接打开首页写的批注：记成总览上的，那件事也记着', root.wrote?.view === '#/overview' && root.wrote.thing === 'e-1' && root.wrote.addr?.startsWith('总览/e-1'), JSON.stringify([root.wrote, root.pages[0]?.wrong, root.errors]));
+        is('写完它就在这一页上；以前记错成「现在」页的，也还认得在这一页', root.wrote?.here === true && root.wrote.old === true && root.wrote.shown, JSON.stringify(root.wrote));
+        const plain = drawn({ boot: { ...without('overview'), overview: undefined }, pages: [''], write: { on: '[data-anchor="进度/甲线"]', note: '换一版' } });
+        is('没接总览的项目，首页就是「现在」：照旧记成那一页', plain.wrote?.view === '#/now', JSON.stringify([plain.wrote, plain.errors]));
     },
     async '问过「不开」以后'() {
         const code = `const asks = [];
@@ -1514,6 +1535,29 @@ process.stdout.write(JSON.stringify(out)); process.exit(0);`;
         const card = path.join(p.at, 'cards/坏了.json'); write(card, '{'); await put('/api/refresh', null, 'POST'); const during = await state(); fs.rmSync(card); await put('/api/refresh', null, 'POST');
         is('整次没读成：页面上说得出来，读成了就不再说', !before && during?.includes('坏了.json') && !(await state()), `${before} ${during}`);
         await shut(p);
+    },
+    // The same name may stand alone after one command and take a word after another. The manual says which it is; so must the commands.
+    async '开关和后面带内容的'() {
+        const p = project(); p.wb('card', '猫', '--id', 'cat', '--brief', '一句');
+        const r = p.wb('add', '猫', 'record', '--name', '验收', '--file', 'report.md', '--who', '甲', '--result', '过'); const [one] = read(path.join(p.at, 'cards/cat.json')).records || [];
+        is('add record --file 文档：文档收进来，后面的几项也没丢', r.ok && /^[0-9a-f]{16}\.md$/.test(one?.doc || '') && fs.existsSync(path.join(p.library, 'originals', one.doc.slice(0, 2), one.doc)) && one.who === '甲' && one.result === '过', r.out);
+        const usage = p.wb('help').out.split('\n').flatMap((l) => { const [, what, name] = /^  (([a-z-]+) .*?)(?:\s{2,}[^-\s].*)?$/.exec(l) || []; return [...(what || '').matchAll(/--([a-z-]+)(?= [^-\s\]]|)( [^-\s\]])?/g)].map((m) => ({ name, opt: m[1], word: !!m[2] })); });
+        const alone = new Set(usage.filter((u) => !u.word).map((u) => u.opt)); const shared = usage.filter((u) => alone.has(u.opt));
+        const odd = shared.filter((u) => p.wb(u.name, '--data', '没有这个目录', `--${u.opt}`).out.includes('后面少了内容') !== u.word);
+        is('说明里不带内容的开关和同名的，每个命令都照说明里那样认', alone.size > 5 && shared.some((u) => u.word) && !odd.length, JSON.stringify([shared, odd]));
+    },
+    // What failed its check and is put off to the next period waits for that, not for another check in this one.
+    async '卡在哪'() {
+        const p = project(); const table = (...rows) => write(path.join(p.root, 'table.md'), `# 表\n\n## 验收\n\n| 编号 | 现在 | 等 |\n|---|---|---|\n${rows.map((x) => `| ${x.join(' | ')} |`).join('\n')}\n`);
+        write(path.join(p.root, 'meeting.md'), '# 会议\n\n### A-1 大奖\n\n原话\n\n### A-2 按钮\n\n原话\n\n### A-3 天空\n\n原话\n');
+        write(path.join(p.root, 'found.md'), '| 编号 | 结果 |\n|---|---|\n| A-1 | 不过 |\n| A-2 | 不过 |\n| A-3 | 过 |\n');
+        const set = (holds) => p.set((c) => Object.assign(c.rounds[0], { tables: [{ file: 'table.md', heading: '## 验收', columns: { id: 0, now: 1, waits: 2 } }], holds })); set(['下一期']); p.wb('verdict', 'r1', 'found.md', '--name', '复验');
+        const stuck = (...rows) => { table(...rows, ['A-3', '自测过', '—']); const r = p.wb('refresh'); const at = read(path.join(p.at, 'auto/rounds.json'))[0].progress?.stuck; return r.ok ? at : r.out; };
+        const later = ['A-1', '接进游戏了，没达标', '下一期重做']; let got = stuck(later, ['A-2', '接进游戏了', '—']);
+        is('放到下一期的只写在等下一期；还在这一期的照旧写等复验', got === 'A-1「大奖」 在等下一期；A-2「按钮」 上次没过验收，等复验', got);
+        got = stuck(later, ['A-2', '接进游戏了', '下一期一起改']); is('没过的都放到下一期了：不再提复验', got === 'A-1「大奖」、A-2「按钮」 在等下一期', got);
+        set(undefined); got = stuck(later, ['A-2', '接进游戏了', '—']); is('配置里没列大家在等什么：那一条自己写了等下一期，也照它写的说', got === 'A-1「大奖」 在等下一期；A-2「按钮」 上次没过验收，等复验', got);
+        set(['新盘面']); got = stuck(['A-1', '接进游戏了', '新盘面'], ['A-2', '接进游戏了', '—']); is('等的是这一期里的东西：没过验收照旧写出来', got === 'A-1「大奖」 在等新盘面；A-1「大奖」、A-2「按钮」 上次没过验收，等复验', got);
     },
     // Progress that is kept somewhere else already: the overview and 「现在」 read it from there, and nobody writes a register.
     async '不建登记表，从别处读'() {
