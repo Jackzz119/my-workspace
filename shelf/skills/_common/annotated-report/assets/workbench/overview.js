@@ -8,6 +8,19 @@ export const plainly = (loc) => String(loc || '').replace(/^总览\/[\w.-]+ · /
 export const LANES = [['you', '等你定'], ['bad', '出问题和风险'], ['doing', '在做'], ['hold', '在等'], ['path', '走到哪了'], ['queue', '排队'], ['done', '最近做完']];
 const FOLDED = new Set(['queue', 'done']);
 export const laneName = (id) => LANES.find(([k]) => k === id)?.[1] || id;
+// The parts of this page that are no things have an address of their own now. Before, a note on one said which in the row it
+// was, and the row has changed since: 「在做」 stood third, behind the surroundings and what went wrong. Where such a path
+// leads today, and to which lane; null for any other
+export function placeNow(path) {
+    const [, at, more] = /^body > main:nth-child\(\d+\)(?: > div:nth-child\(\d+\))? > (header:nth-child\(1\)|p:nth-child\(2\)|nav:nth-child\(3\)|div:nth-child\(4\))(?: > (.+))?$/.exec(path || '') || [];
+    const steps = more?.split(' > ') || [];
+    if (!at) return null;
+    const [, kind, k] = (at.startsWith('div') && /^(\w+):nth-child\((\d)\)$/.exec(steps[0])) || [];
+    if (!kind) return { path: ['#overview', at, ...steps].join(' > ') };
+    const beside = kind === 'div'; // the one box in the row that holds two: the surroundings, then what went wrong
+    const lane = beside ? (steps[1]?.startsWith('section') ? 'bad' : 'facts') : { 1: 'you', 2: 'doing', 3: 'doing', 4: 'hold', 5: 'path', 6: 'queue', 7: 'done' }[k];
+    return lane ? { lane, path: [`#lane-${lane}`, ...steps.slice(beside ? 2 : 1)].join(' > ') } : null;
+}
 // what a note remembers of the thing it was written on, and what is compared later
 export const words = (t) => [t.line, t.stuck].filter(Boolean).join('。').replace(/。+/g, '。');
 export const wasOf = (t) => ({ lane: t.lane, text: words(t) });
@@ -148,6 +161,9 @@ const onlyHere = (el) => {
 };
 
 const FEW = 3; // more tickets than this are told by their number
+// Somebody has a note box open. One that was closed stands there a moment longer while it fades, and that one is inert
+export const composing = (box = '.ann-composer') => [...document.querySelectorAll(box)].some((e) => !e.closest('[inert]'));
+
 export function mount(root, { mode = 'live', now: tick = Date.now, decide = async () => {}, link = () => null, stay = () => false, folds = [], known = () => true, off = () => false, mine } = {}) {
     giveWay();
     let data;
@@ -323,13 +339,15 @@ export function mount(root, { mode = 'live', now: tick = Date.now, decide = asyn
         const n = h('span', { class: 'n' });
         const head = h('h2', null, name, n);
         const old = h('p', { class: `lane-old ${id === 'you' ? 'old' : 'dim'}`, hidden: true });
-        const el = FOLDED.has(id) ? fold(`lane-${id}`, false, { class: `lane ${id}` }, h('summary', null, head), old, list) : h('section', { class: `lane ${id}` }, head, old, list);
+        const own = { id: `lane-${id}`, class: `lane ${id}` };
+        const el = FOLDED.has(id) ? fold(`lane-${id}`, false, own, h('summary', null, head), old, list) : h('section', own, head, old, list);
         return [id, { el, list, n, head, old }];
     }));
     const top = h('header', { class: 'over-top' });
     const jumps = h('nav', { class: 'jumps', 'aria-label': '跳到' });
-    const facts = h('ul', { class: 'facts-strip', 'aria-label': '环境' });
+    const facts = h('ul', { id: 'lane-facts', class: 'facts-strip', 'aria-label': '环境' });
     root.classList.add('overview');
+    root.id ||= 'overview';
     let say = h('p');
     root.replaceChildren(top, say, jumps, h('div', { class: 'lanes' }, boxes.you.el, boxes.doing.el, h('div', { class: 'beside' }, facts, boxes.bad.el), boxes.hold.el, boxes.path.el, boxes.queue.el, boxes.done.el));
 
@@ -393,7 +411,7 @@ export function mount(root, { mode = 'live', now: tick = Date.now, decide = asyn
     const busy = () => {
         const s = getSelection();
         const at = document.activeElement;
-        return !!document.querySelector('.ann-composer') || stay() || (root.contains(at) && /^(INPUT|TEXTAREA|SELECT)$/.test(at.tagName)) || (s && !s.isCollapsed && root.contains(s.anchorNode));
+        return composing() || stay() || (root.contains(at) && /^(INPUT|TEXTAREA|SELECT)$/.test(at.tagName)) || (s && !s.isCollapsed && root.contains(s.anchorNode));
     };
     const changes = (a, b) => {
         const old = new Map(a.things.map((t) => [t.id, JSON.stringify(t)]));
@@ -425,12 +443,17 @@ export function mount(root, { mode = 'live', now: tick = Date.now, decide = asyn
         if (mark?.isConnected) scrollBy({ top: mark.getBoundingClientRect().top - y, behavior: 'instant' });
         window.__annotate?.repaint();
     }
+    // what came while somebody was writing goes on the page as soon as that is over
     const flush = () => {
         clearInterval(timer);
         const next = waiting;
         waiting = null;
         held();
-        if (next) apply(next);
+        next ? apply(next) : draw();
+    };
+    const later = () => {
+        clearInterval(timer);
+        timer = setInterval(() => busy() || flush(), 300);
     };
     return {
         // the newest state of everything; put off while somebody writes
@@ -440,21 +463,35 @@ export function mount(root, { mode = 'live', now: tick = Date.now, decide = asyn
             if (!busy()) return apply(next);
             waiting = next;
             held();
-            clearInterval(timer);
-            timer = setInterval(() => busy() || flush(), 300);
+            later();
         },
         notes(list) {
             notes = list;
-            if (data && !busy()) draw();
+            if (data) busy() ? later() : draw();
         },
         // for the annotation layer: what a note on `el` is about, and what the thing says at this moment
         about(el) {
             const box = el.closest('[data-anchor^="总览/"]');
-            if (!box) return null;
+            if (!box) {
+                if (!root.contains(el)) return null;
+                writingOn = '';
+                const lane = el.closest('.lane, .facts-strip');
+                const name = lane === facts ? '环境' : Object.values(boxes).find((b) => b.el === lane)?.head.firstChild.data;
+                return { loc: ['总览', name].filter(Boolean).join('/') };
+            }
             const id = box.dataset.anchor.slice(3);
             const t = thing(id) || data.facts?.find((f) => f.id === id);
             writingOn = id;
             return { loc: `${anchor(id)} · ${t.name || nameOf(t, data.refs)}`, path: `#${CSS.escape(`t-${id}`)}`, thing: id, was: { ...wasOf(t), at: data.at } };
+        },
+        // the element a note stands on that is on no thing: undefined, it is found the usual way; null, it is not here any more
+        place(n) {
+            const at = !n.thing && (placeNow(n.path) || { lane: /^#lane-(\w+)/.exec(n.path || '')?.[1], path: n.path });
+            const lane = at && (at.lane === 'facts' ? { el: facts, head: facts } : boxes[at.lane]);
+            if (!at || (!lane && at.path === n.path)) return undefined;
+            if (lane?.el.hidden) return lane === boxes.you ? top : null; // nothing waits: the head of the page says so
+            const el = document.querySelector(at.path);
+            return el && !el.closest('.thing') ? el : lane?.head || null; // what stands there now is a thing: it was not about that
         },
         // time went by: how long things have waited, and what can no longer be taken back
         tick: () => data && root.isConnected && !busy() && draw(),

@@ -3,7 +3,7 @@
 // progress and other sections go whole. What is not finished, and what the next period needs, stays where it is.
 import fs from 'node:fs';
 import path from 'node:path';
-import { writeText } from './lib.mjs';
+import { remove, writeText } from './lib.mjs';
 import { cells, plain, register } from './lines.mjs';
 
 const NOW = ['能玩的', '半成品', '已知问题']; // how things are at the moment: that is never of a period
@@ -90,7 +90,7 @@ function carry(plans, round, same) {
         p.next = joined(p, old, round);
         back.push([p.to, old], [p.file, p.text]);
     }
-    const undo = () => { for (const [file, text] of back) text === null ? fs.rmSync(file, { force: true }) : fs.readFileSync(file, 'utf8') === text || writeText(file, text); };
+    const undo = () => { for (const [file, text] of back) text === null ? remove(file) : fs.readFileSync(file, 'utf8') === text || writeText(file, text); };
     for (const p of plans) if (fs.readFileSync(p.file, 'utf8') !== p.text) throw new Error(`${p.file} 刚被别人改过。什么也没挪，再跑一次`);
     try {
         // put away first: stopped half-way, a row stands in both, and running it again takes it out of the register

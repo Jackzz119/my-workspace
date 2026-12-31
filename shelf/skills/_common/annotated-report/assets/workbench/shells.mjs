@@ -4,6 +4,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { remove } from './lib.mjs';
 
 const OUTER = ['annotate.js', 'inline.mjs', 'build-report.mjs', 'report-template.html'];
 const list = (assets) => [...OUTER, ...fs.readdirSync(path.join(assets, 'workbench'), { withFileTypes: true }).filter((e) => e.isFile() && !e.name.startsWith('.')).map((e) => `workbench/${e.name}`).sort()].filter((f) => fs.existsSync(path.join(assets, f)));
@@ -22,12 +23,12 @@ export function keepShell(library, assets) {
     const to = shellDir(library, id);
     if (fs.existsSync(to) && shellId(to) === id) return id;
     const temp = `${to}.${process.pid}.tmp`;
-    fs.rmSync(temp, { recursive: true, force: true });
+    remove(temp);
     for (const f of list(assets)) {
         fs.mkdirSync(path.dirname(path.join(temp, f)), { recursive: true });
         fs.copyFileSync(path.join(assets, f), path.join(temp, f));
     }
-    fs.rmSync(to, { recursive: true, force: true });
+    remove(to);
     fs.renameSync(temp, to);
     return id;
 }

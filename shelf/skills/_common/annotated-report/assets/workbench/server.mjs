@@ -13,11 +13,12 @@ import { spawn } from 'node:child_process';
 import { nameOf, subject } from './text.js';
 import { markOf } from './states.mjs';
 import { look, presetOf } from './presets.mjs';
-import { HERE, TYPES, allNotes, backup, changeNotes, everyNote, full as isFull, keep, openData, originalPath, previewPath, readIndex, readJson, readApprovals, readLocks, readNotes, saveNote, setApproval, setLock, soon, unreadable, writeJson } from './lib.mjs';
+import { HERE, TYPES, allNotes, backup, changeNotes, everyNote, full as isFull, keep, openData, openFound, originalPath, previewPath, readIndex, readJson, readApprovals, readLocks, readNotes, remove, saveNote, setApproval, setLock, soon, unreadable, writeJson } from './lib.mjs';
 import { shellId } from './shells.mjs';
 import { plainTemplates, scriptsOf, topOf, withLayer } from '../inline.mjs';
 import { NOTE, noteId, tooLong } from './line.js';
 import { BLOB, blobPath, current, oldDir, reportsOf } from './editions.mjs';
+import { signIn } from './use.mjs';
 import { readDecisions, shut } from './overview.mjs';
 import { answered, hash, holding, loose, underway } from './merge.mjs';
 import { pieces, readCrew, settings } from './crew.mjs';
@@ -90,8 +91,11 @@ export function serve(dataDir) {
         res.writeHead(code, { 'content-type': type, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', ...more });
         res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
     };
-    const file = (req, res, name, more = {}) => {
-        const stat = fs.statSync(name, { throwIfNoEntry: false });
+    // fd: the file itself, opened by who asks for it, where its name may lead somewhere else by now. It is closed here
+    const file = (req, res, name, more = {}, fd = null) => {
+        let open = fd !== null;
+        res.on('close', () => open && fs.close(fd, () => {}));
+        const stat = open ? fs.fstatSync(fd) : fs.statSync(name, { throwIfNoEntry: false });
         if (!stat || !stat.isFile()) return send(res, 404, '没有这个文件', 'text/plain; charset=utf-8');
         const tag = `"${stat.size.toString(36)}-${Math.round(stat.mtimeMs).toString(36)}"`;
         const head = { 'content-type': TYPES[path.extname(name).toLowerCase()] || 'application/octet-stream', 'cache-control': 'no-cache', etag: tag, 'x-content-type-options': 'nosniff', 'accept-ranges': 'bytes', ...more };
@@ -103,7 +107,8 @@ export function serve(dataDir) {
         if (range) head['content-range'] = `bytes ${from}-${to}/${stat.size}`;
         res.writeHead(range ? 206 : 200, { ...head, 'content-length': Math.max(0, to - from + 1) });
         if (req.method === 'HEAD' || !stat.size) return res.end();
-        const stream = fs.createReadStream(name, { start: from, end: to });
+        const stream = fs.createReadStream(name, { fd, start: from, end: to });
+        open = false; // the stream closes what it was given, after its last read
         stream.on('error', () => res.destroy());
         res.on('close', () => stream.destroy());
         stream.pipe(res);
@@ -221,16 +226,19 @@ export function serve(dataDir) {
     let refreshed = 0; // not since this opened: whoever looks first sets off a reading
     let glanced = 0; // who is at what and what they have so far: looked at more often than the rest, and in a second or two
     let running = null;
+    let reading; // the number of the process that is at it: it goes on when this one is stopped, and `wb stop` waits for it
     const failed = {}; // why the last look of each kind came to nothing, if it did: the page goes on showing what was read before
     const start = (quick) =>
         new Promise((ok) => {
             glanced = Date.now();
             if (!quick) refreshed = glanced;
             const child = spawn(process.execPath, [path.join(HERE, 'wb.mjs'), 'refresh', ...(quick ? ['--quick'] : []), '--data', data.root], { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
+            reading = child.pid;
             let err = '';
             child.stderr.on('data', (d) => (err = (err + d).slice(-2000)));
             const end = (error) => {
                 running = null;
+                reading = undefined;
                 failed[quick ? 'quick' : 'whole'] = error;
                 if (!quick && !error) failed.quick = ''; // a whole one begins with all that a quick one reads
                 ok({ ok: !error, error });
@@ -395,11 +403,11 @@ export function serve(dataDir) {
         fs.mkdirSync(data.library, { recursive: true });
         fs.writeFileSync(temp, bytes);
         try {
-            const { ids, problems } = await soon(data.library, () => keep(data.library, [{ file: temp, name: '批注附图', stay: true }]));
+            const { ids, problems } = await soon(data.library, () => keep(data.library, [{ file: temp, name: '批注附图', stay: true }], { by: () => signIn(data) }));
             if (!ids[0]) return send(res, 400, { error: problems.join('；') });
             send(res, 200, { id: ids[0] });
         } finally {
-            fs.rmSync(temp, { force: true });
+            remove(temp);
         }
     };
 
@@ -484,7 +492,7 @@ export function serve(dataDir) {
             return send(res, 200, { rev: revision(), refreshing: !!running, failed: failed.whole || failed.quick, shell, newer: newer(), unread: !!unreadable(data) });
         }
         // which project's workbench this is: how the command tells an open one from anything else on the port
-        if (where === '/api/who') return send(res, 200, { workbench: 1, data: hash(fs.realpathSync(data.root)), pid: process.pid, shell });
+        if (where === '/api/who') return send(res, 200, { workbench: 1, data: hash(fs.realpathSync(data.root)), pid: process.pid, reading, shell });
         if (where === '/api/boot') return due(), send(res, 200, { ...boot(), refreshing: !!running, failed: failed.whole || failed.quick, shell, newer: newer() });
         if (where === '/api/notes') return send(res, 200, readNotes(data));
         if (where === '/api/makers') {
@@ -509,7 +517,9 @@ export function serve(dataDir) {
             const films = readJson(data.auto('films.json'), {});
             const at = Object.hasOwn(films, where.slice(6)) && films[where.slice(6)];
             // the look follows no links; one put in its place since then is not followed either
-            return at && !fs.lstatSync(at, { throwIfNoEntry: false })?.isSymbolicLink() ? file(req, res, at) : send(res, 404, '这段已经换成新的了', 'text/plain; charset=utf-8');
+            let fd = null;
+            try { fd = at ? openFound(at) : null; } catch {}
+            return fd === null ? send(res, 404, '这段已经换成新的了', 'text/plain; charset=utf-8') : file(req, res, at, {}, fd);
         }
         const asset = /^\/(a|p|_blob)\/([^/]+)$/.exec(where);
         if (asset && ASSET.test(asset[2])) {

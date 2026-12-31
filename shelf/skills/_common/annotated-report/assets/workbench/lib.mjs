@@ -29,18 +29,30 @@ export const PICTURE = /\.(png|jpe?g|webp|gif)$/i;
 export const FILM = /\.(webm|mp4)$/i;
 const TEXT = /\.(md|txt|json|jsonl|csv|py|mjs)$/i;
 // a document holding one of these is refused: the library is shown on a page
-const SECRET = /[\w.+-]+@[\w-]+\.[a-z]{2,}|\b(sk-[\w-]{16,}|r8_\w{16,}|gh[pousr]_\w{20,}|AKIA\w{12,}|AIza[\w-]{30,})/i;
+const SECRET = /[\w.+-]{1,64}@[\w-]{1,63}\.[a-z]{2,}|\b(sk-[\w-]{16,}|r8_\w{16,}|gh[pousr]_\w{20,}|AKIA\w{12,}|AIza[\w-]{30,})/i;
 
 const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-// Windows says no for a moment when somebody else has the file open: ask again for up to a second
+// Windows says no for a moment when somebody else has the file open, or keeps a file that was just deleted in its folder
+// while somebody looks at it: ask again for up to a second
 export const patient = (work) => {
     for (let i = 0; ; i++)
         try {
             return work();
         } catch (err) {
-            if (process.platform !== 'win32' || !/^(EPERM|EACCES|EBUSY)$/.test(err.code) || i > 40) throw err;
+            if (process.platform !== 'win32' || !/^(EPERM|EACCES|EBUSY|ENOTEMPTY)$/.test(err.code) || i > 40) throw err;
             sleep(25);
         }
+};
+// Takes away a file, a link (never what it leads to) or a folder with everything in it. Never with rmSync: in Node 24 on
+// Windows that ends the whole process, without a word, when what it should delete is in use and its path is not plain ASCII.
+export const remove = (at) => {
+    try {
+        const folder = fs.lstatSync(at).isDirectory();
+        if (folder) for (const name of fs.readdirSync(at)) remove(path.join(at, name));
+        patient(() => (folder ? fs.rmdirSync(at) : fs.unlinkSync(at)));
+    } catch (err) {
+        if (err.code !== 'ENOENT') throw err; // gone already, or somebody else was quicker
+    }
 };
 export const readJson = (file, fallback) => {
     try {
@@ -118,7 +130,7 @@ const takeOff = (dir) => {
         if (err.code === 'ENOENT') return;
         throw err;
     }
-    patient(() => fs.rmSync(old, { recursive: true, force: true }));
+    remove(old);
 };
 // Clears the lock of a process that is gone. Only one may: whoever first puts up a sign with the dead lock's word on it, in
 // one step, already signed. Then it looks again whether that lock still is the one there. Nobody but the holder of the sign
@@ -133,7 +145,7 @@ const clear = (lock, was, on = was.word) => {
     try {
         fs.renameSync(mine, turn); // a folder with something in it is never written over
     } catch {
-        fs.rmSync(mine, { recursive: true, force: true });
+        remove(mine);
         const other = owner(turn);
         if (other?.pid && gone(other)) clear(lock, was, other.word) && takeOff(turn);
         return false;
@@ -160,7 +172,7 @@ const grab = (lock) => {
             return true;
         }
     } catch (err) {
-        fs.rmSync(mine, { recursive: true, force: true });
+        remove(mine);
         if (!/^(EEXIST|ENOTEMPTY|EPERM|EACCES|ENOENT)$/.test(err.code)) throw err;
     }
     const who = owner(lock);
@@ -176,7 +188,7 @@ const litter = (lock, ended) => {
         const who = maker(left);
         if (!who || !(who.pid === ended || dead(who)) || f === `${name}-clear-${owner(lock)?.word}`) continue;
         try {
-            fs.rmSync(left, { recursive: true, force: true });
+            remove(left);
         } catch {} // in nobody's way; the next one tries again
     }
 };
@@ -227,7 +239,7 @@ export const sweep = (dir, pid) => {
     const lock = path.join(dir, '.lock');
     if (owner(lock)?.pid === pid) locked(dir, () => {}); // taking it clears the dead one's
     litter(lock, pid);
-    for (const f of fs.readdirSync(dir).filter((x) => x.endsWith(`.${pid}.tmp`))) patient(() => fs.rmSync(path.join(dir, f), { force: true }));
+    for (const f of fs.readdirSync(dir).filter((x) => x.endsWith(`.${pid}.tmp`))) remove(path.join(dir, f));
 };
 
 // ---- one place for what the reader wrote ----
@@ -307,7 +319,7 @@ const copyIn = (library, file, to, was) => {
         if (now.size !== was.size || now.mtimeMs !== was.mtimeMs || fs.statSync(half).size !== was.size) throw new Error('它还在录，录完再收');
         patient(() => fs.renameSync(half, to));
     } finally {
-        fs.rmSync(half, { force: true });
+        remove(half);
     }
 };
 // What an older version took in is still such a second name. It becomes a copy here, a few seconds' worth at each look. One
@@ -339,7 +351,7 @@ export function ownClips(library) {
     return problems;
 }
 
-export function libraryMB(library) {
+export function folderMB(at) {
     let bytes = 0;
     const walk = (dir) => {
         for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -348,9 +360,12 @@ export function libraryMB(library) {
             else bytes += fs.statSync(p, { throwIfNoEntry: false })?.size ?? 0;
         }
     };
-    if (fs.existsSync(library)) walk(library);
+    if (fs.existsSync(at)) walk(at);
     return bytes / 2 ** 20;
 }
+// What was put into the recycle place (recycle.mjs) is on the disk still, and no longer counts against what the library may hold
+export const recyclePath = (library) => path.join(library, 'recycle');
+export const libraryMB = (library) => folderMB(library) - folderMB(recyclePath(library));
 
 // what nothing pointed at when it was last looked at, and since when (use.mjs). One that cannot be read says nothing yet
 const idleFile = (library) => path.join(library, 'idle.json');
@@ -363,16 +378,49 @@ export const readIdle = (library) => {
 };
 export const writeIdle = (library, idle) => writeJson(idleFile(library), idle);
 
-// Takes files into the library: [{ file, original, name, long, stay }], long being the longer side of the preview. Returns their ids in the same order (null: not there or
+// A file that was found in somebody's folder, opened. `file` is its real place: when it was found there was no link on the way.
+// One may have been put there since, to something nobody meant to show. So what was opened is compared with what stands at
+// that place, and everything is read from what was opened, wherever the name leads by then.
+export function openFound(file) {
+    const fd = fs.openSync(file, 'r');
+    const plain = (p) => (process.platform === 'linux' ? p : p.normalize('NFC').toLowerCase());
+    const real = () => fs.realpathSync.native(file);
+    const straight = () => plain(real()) === plain(path.resolve(file));
+    try {
+        const got = fs.fstatSync(fd, { bigint: true });
+        const same = (s) => s.isFile() && s.ino === got.ino && s.dev === got.dev; // of a link it says that it is a link
+        if (straight() && same(fs.lstatSync(file, { bigint: true })) && straight()) return fd;
+        throw new Error(`它是个链接，或者在链接进去的文件夹里。要收，就写它真正的位置：${real()}`);
+    } catch (err) {
+        fs.closeSync(fd);
+        throw err;
+    }
+}
+const readFound = (file) => {
+    const fd = openFound(file);
+    try {
+        return fs.readFileSync(fd);
+    } finally {
+        fs.closeSync(fd);
+    }
+};
+// By its first bytes, whatever it is called: png, jpg, gif, webp
+const isDrawn = (b) => /^(\x89PNG|\xff\xd8\xff|GIF8|RIFF[^]{4}WEBP)/.test(b.subarray(0, 12).toString('latin1'));
+
+// Takes files into the library: [{ file, original, name, long, stay, found }], long being the longer side of the preview. Returns their ids in the same order (null: not there or
 // refused, with the reason in `problems`). original: false keeps only a preview, for pictures nobody may need at full
 // size. stay: put away on purpose, and never offered for deletion. A file seen before, unchanged, is not read again.
-export function keep(library, wants, { limitMB = Infinity } = {}) {
+// found: nobody named it to be taken in, it lay in a folder or a register speaks of it. Then it is taken through no link.
+// by: says which project takes it, as that signed in (use.mjs). Without a word on it, it came from somebody nobody knows of.
+export function keep(library, wants, { limitMB = Infinity, by: whose = () => undefined } = {}) {
     const problems = [];
-    const ids = locked(library, () => {
+    let hold = ''; // a folder for as long as this takes
+    const takeAll = () => {
+        const by = whose();
         const index = readIndex(library);
         const previews = [];
         let room = null;
-        const out = wants.map(({ file, original = true, name, long, stay }) => {
+        const out = wants.map(({ file, original = true, name, long, stay, found }) => {
             const stat = fs.statSync(file, { throwIfNoEntry: false });
             if (!stat || !stat.isFile()) return problems.push(`找不到：${file}`), null;
             const key = file.replace(/\\/g, '/');
@@ -394,33 +442,45 @@ export function keep(library, wants, { limitMB = Infinity } = {}) {
                     }
                     room -= stat.size / 2 ** 20;
                 }
-                index.assets[id] = { name: name || path.basename(file), from: key, bytes: stat.size, made: new Date(stat.mtimeMs).toISOString(), original: true, film: true, own: true, stay: stay || index.assets[id]?.stay || false };
-                index.paths[key] = { id, stamp };
+                index.assets[id] = { name: name || path.basename(file), from: key, bytes: stat.size, made: new Date(stat.mtimeMs).toISOString(), original: true, film: true, own: true, stay: stay || index.assets[id]?.stay || false, by: index.assets[id] ? index.assets[id].by : by };
+                index.paths[key] = { id, stamp, by };
                 return id;
             }
             const isPicture = PICTURE.test(file);
             if (!isPicture && !TEXT.test(file)) return problems.push(`不收这种文件：${file}`), null;
             if (!isPicture && !original) return problems.push(`这里只收图，没收：${file}`), null; // there is no preview of a document: only a whole one could be kept
-            const bytes = fs.readFileSync(file);
+            let bytes;
+            try {
+                bytes = found ? readFound(file) : fs.readFileSync(file);
+            } catch (err) {
+                return problems.push(`没收：${file}，${err.code || err.message}`), null;
+            }
+            // under a name like that it would leave an entry that nobody can open
+            if (isPicture && !isDrawn(bytes)) return problems.push(`名字像图，里面不是 png、jpg、webp、gif，没收：${file}`), null;
             if (!isPicture && SECRET.test(bytes.toString('utf8'))) return problems.push(`里面像有邮箱或密钥，没收：${file}`), null;
             id = crypto.createHash('sha256').update(bytes).digest('hex').slice(0, 16) + path.extname(file).toLowerCase();
-            const entry = (index.assets[id] ||= { name: name || path.basename(file), from: key, bytes: stat.size, made: new Date(stat.mtimeMs).toISOString() });
-            if (original && !entry.original) {
-                room ??= limitMB - libraryMB(library);
-                room -= stat.size / 2 ** 20;
-                if (room < 0) {
-                    problems.push(`素材库到了 ${limitMB} MB 的上限，只留预览：${file}`);
-                } else {
-                    const to = originalPath(library, id);
-                    fs.mkdirSync(path.dirname(to), { recursive: true });
-                    fs.writeFileSync(to, bytes);
-                    entry.original = true;
-                    entry.stay ??= false; // one without a word on it is from before there was one, and may have been put away on purpose
-                }
+            const needs = original && !index.assets[id]?.original ? stat.size / 2 ** 20 : 0;
+            const full = needs > 0 && (room ??= limitMB - libraryMB(library)) < needs;
+            // a picture that no longer fits leaves its preview; a document has none, and a line that names it would name nothing
+            if (full && !isPicture) return problems.push(`素材库到了 ${limitMB} MB 的上限，文档没收：${file}。要收就把 workbench.json 的 limitMB 调大`), null;
+            const entry = (index.assets[id] ||= { name: name || path.basename(file), from: key, bytes: stat.size, made: new Date(stat.mtimeMs).toISOString(), by });
+            if (full) problems.push(`素材库到了 ${limitMB} MB 的上限，只留预览：${file}`);
+            else if (needs) {
+                const to = originalPath(library, id);
+                fs.mkdirSync(path.dirname(to), { recursive: true });
+                fs.writeFileSync(to, bytes);
+                room -= needs;
+                entry.original = true;
+                entry.stay ??= false; // one without a word on it is from before there was one, and may have been put away on purpose
             }
             if (stay) entry.stay = true;
-            if (isPicture && !entry.w) previews.push({ id, src: file, dst: previewPath(library, id), long });
-            index.paths[key] = { id, stamp };
+            if (isPicture && !entry.w) {
+                // made from what was read just now, not from what the name may lead to by then
+                const src = entry.original ? originalPath(library, id) : found ? path.join((hold ||= fs.mkdtempSync(path.join(os.tmpdir(), 'workbench-'))), id) : file;
+                if (found && !entry.original) fs.writeFileSync(src, bytes);
+                previews.push({ id, src, dst: previewPath(library, id), long });
+            }
+            index.paths[key] = { id, stamp, by };
             return id;
         });
         if (previews.length) {
@@ -443,8 +503,12 @@ export function keep(library, wants, { limitMB = Infinity } = {}) {
         for (const id of again) delete idle.since[id];
         if (again.length) writeIdle(library, idle);
         return out;
-    });
-    return { ids, problems };
+    };
+    try {
+        return { ids: locked(library, takeAll), problems };
+    } finally {
+        if (hold) remove(hold);
+    }
 }
 
 // ---- notes ----
@@ -585,7 +649,10 @@ export function backup(data, text = notesText(data)) {
     const days = new Set();
     for (const [i, f] of backups(data).entries()) {
         const day = f.slice(6, 14);
-        if (i >= KEEP && (days.has(day) || days.size >= KEEP)) fs.rmSync(path.join(dir, f), { force: true });
+        if (i >= KEEP && (days.has(day) || days.size >= KEEP))
+            try {
+                remove(path.join(dir, f));
+            } catch {} // somebody has that old one open: the new one is kept all the same, and the next one tries again
         days.add(day);
     }
     return { file: name, fresh: true };

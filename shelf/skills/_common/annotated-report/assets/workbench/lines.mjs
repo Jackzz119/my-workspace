@@ -31,11 +31,23 @@ export const waysIn = (s) => WAYS.filter(([, re]) => re.test(s)).map(([name]) =>
 // `*` stands for any one folder
 const spread = (pattern) => pattern.replace(/\\/g, '/').split('/').reduce((found, part, i) => (i === 0 ? [part] : part === '*' ? found.flatMap((d) => { try { return fs.readdirSync(`${d}/`, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => `${d}/${e.name}`); } catch { return []; } }) : found.map((d) => `${d}/${part}`)), []).filter((f) => fs.existsSync(f));
 
+// What is written in a register. One with nothing in it, or something else than words, is said to be so: its line would
+// stand on the page as if nobody did anything
+function wordsIn(file) {
+    const raw = fs.readFileSync(file);
+    const text = new TextDecoder().decode(raw).replace(/<!--[\s\S]*?-->/g, '');
+    if (raw.includes(0)) throw new Error('里面不是文字，或者不是存成 UTF-8 的');
+    if (!text.trim()) throw new Error('是空的');
+    return text;
+}
 export function register(file) {
-    const [head, ...rest] = fs.readFileSync(file, 'utf8').replace(/<!--[\s\S]*?-->/g, '').split(/^## /m);
+    const text = wordsIn(file);
+    const [head, ...rest] = text.split(/^## /m);
     const say = (k) => plain(new RegExp(`^${k}[：:][ \\t]*(.*)$`, 'm').exec(head)?.[1]);
     const near = (p) => path.resolve(path.dirname(file), p).replace(/\\/g, '/');
-    const out = { name: plain(/^# (.+)$/m.exec(head)?.[1]) || path.basename(path.dirname(file)), file, at: fs.statSync(file).mtimeMs, round: say('存档'), about: say('说明'), places: say('工作区').split(LIST).filter(Boolean), lead: say('主管'), stuck: say('卡在'), next: say('下一步'), figures: say('进度').split(LIST).filter(Boolean), cards: say('资产').split(LIST).filter(Boolean), plays: [], done: [], drafts: [], skip: [], issues: [], tables: [], wrong: [] };
+    // a picture by its real place, as far as the register's own folder goes: a link after that leads out of it (`keep`)
+    const picture = (p) => path.resolve(fs.realpathSync.native(path.dirname(file)), p).replace(/\\/g, '/');
+    const out = { name: plain(/^# (.+)$/m.exec(head)?.[1]) || path.basename(path.dirname(file)), file, at: fs.statSync(file).mtimeMs, round: say('存档'), about: say('说明'), places: say('工作区').split(LIST).filter(Boolean), lead: say('主管'), stuck: say('卡在'), next: say('下一步'), figures: say('进度').split(LIST).filter(Boolean), cards: say('资产').split(LIST).filter(Boolean), plays: [], done: [], drafts: [], skip: [], issues: [], tables: [], bare: !/^##? /m.test(text), wrong: text.includes('\ufffd') ? ['有些字认不出来，要存成 UTF-8'] : [] };
     for (const part of rest) {
         const [title, ...body] = part.split(/\r?\n/);
         const rows = body.filter((l) => l.startsWith('|')).map(cells).filter((r) => !/^:?-+:?$/.test(r[0]));
@@ -49,7 +61,7 @@ export function register(file) {
                 const web = /^https?:\/\//.test(where);
                 const url = web && URL.canParse(where);
                 if (web && !url) out.wrong.push(`「${name}」的地址写错了，打不开：${where}`);
-                out.plays.push({ id: `r-${tag(name)}`, name, about: about || '', group: out.name, ...(url ? { url: where } : { making: web ? '地址写错了' : where || '在做' }), ...(cover && at !== 3 && { cover: near(cover) }), ...(panel && { panel: /^没有?$/.test(panel) ? false : /^有$/.test(panel) || panel }) });
+                out.plays.push({ id: `r-${tag(name)}`, name, about: about || '', group: out.name, ...(url ? { url: where } : { making: web ? '地址写错了' : where || '在做' }), ...(cover && at !== 3 && { cover: picture(cover) }), ...(panel && { panel: /^没有?$/.test(panel) ? false : /^有$/.test(panel) || panel }) });
             }
         }
         else if (what === '半成品') for (const item of items) {
@@ -60,7 +72,7 @@ export function register(file) {
         else if (rows[0]?.[0] === '东西') for (const r of rows.slice(1)) {
             const told = Object.fromEntries(Object.entries(DONE).map(([k, title]) => [k, plain(r[rows[0].indexOf(title)])]));
             // the first picture that is there, wherever in the cell it is named; anything else said about it stays as words
-            const seen = told.shown.split(/[、,，；;\s]+/).map((f) => /\.(png|jpe?g|webp|gif)$/i.test(f) && near(f)).find((f) => f && fs.existsSync(f));
+            const seen = told.shown.split(/[、,，；;\s]+/).map((f) => /\.(png|jpe?g|webp|gif)$/i.test(f) && picture(f)).find((f) => f && fs.existsSync(f));
             // mark: a card filled in from this row keeps it, so a row written anew can be told
             if (r[0]) out.done.push({ name: plain(r[0]), at: `${out.name}/${plain(r[0])}`, ...told, by: told.by.replace(/（会话 [0-9a-f]{6,}）/g, ''), ...(seen && { pic: seen, shown: undefined }), mark: tag(r.join('|')) });
         }
@@ -88,16 +100,18 @@ export const lies = (file, heading) => {
     const has = (f) => fs.readFileSync(f, 'utf8').split(/\r?\n/).some((l) => l.startsWith(heading));
     return has(file) ? { file } : { file, ...pastOf(file, []).filter((p) => has(p.file)).map((p) => ({ file: p.file, past: p.round }))[0] };
 };
-export function registers(data, problems) {
+// none: where it is said of a pattern with a `*` that nothing fits it. There may be no line yet, so that is not always a mistake
+export function registers(data, problems, none = problems) {
     const files = [...new Set((data.config.lines?.registers || []).flatMap((pattern) => {
         const found = spread(data.at(pattern));
-        // a line whose register was moved or misspelt would be gone from the page without a word; "*" may well match nothing
-        if (!found.length && !pattern.includes('*')) problems.push(`找不到登记表 ${pattern}：workbench.json 的 lines.registers 写了它，这条线不会出现在页面上`);
+        // a line whose register was moved or misspelt would be gone from the page without a word
+        if (!found.length) pattern.includes('*') ? none.push(`照 ${pattern} 一份登记表也没找到：还没有人建，或者 workbench.json 的 lines.registers 写错了地方`) : problems.push(`找不到登记表 ${pattern}：workbench.json 的 lines.registers 写了它，这条线不会出现在页面上`);
         return found;
     }))];
     return files.flatMap((file) => {
         try {
-            const { wrong, round, ...line } = register(file);
+            const { wrong, round, bare, ...line } = register(file);
+            if (bare) throw new Error('里面一个标题也没有，不是登记表的写法');
             if (round) return []; // put away: read with the register it came from
             problems.push(...wrong.map((w) => `登记表 ${file}：${w}`));
             // every bar has a name of its own, and keeps the one it had while its period was going on
@@ -174,7 +188,7 @@ const JUNK = /废|参考|参照|缓存|遮罩|测试|cache|frames|mask|node_modu
 export function drafts(lines, people, problems, { most = 4000, take = 12, films = 3, own = '.meta/wip' } = {}) {
     const theirs = [...new Map(people.filter((p) => p.folder).map((p) => [p.folder, { line: p.line, whose: p.place, folder: `${p.folder}/${own}`, skip: [] }])).values()].filter((d) => fs.existsSync(d.folder));
     return [...lines.flatMap((l) => l.drafts.map((d) => ({ ...d, line: l.name, skip: l.skip }))), ...theirs].map(({ line, whose, called, folder, skip }) => {
-        const found = [];
+        const found = []; // each by its real place, so that a link put there later can be told (`openFound`)
         let seen = 0;
         const walk = (dir, depth) => {
             for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -191,7 +205,7 @@ export function drafts(lines, people, problems, { most = 4000, take = 12, films 
             }
         };
         try {
-            walk(folder, 4);
+            walk(fs.realpathSync.native(folder).replace(/\\/g, '/'), 4);
         } catch (err) {
             problems.push(`读不到「${line}」的半成品：${err.message}`);
         }

@@ -8,6 +8,17 @@ const PERSON = {
     'who!': text, session: text, job: text, place: text, folder: text, doing: text, state: text, title: text, boss: text, by: {}, said: { text }, note: { text }, failed: [text], runs: [text],
     items: [{ 'title!': text, state: text, note: text }], jobs: [{ title: text, state: text, note: text, session: text, job: text }]
 };
+// A build that is kept is opened as `<its folder>.localhost`. Anything else than a plain name in front of that would lead to
+// another place on this machine: it is not used, and a build that goes by no other name is shown and not opened.
+const NAME = /^[a-z0-9-]+$/i;
+const folder = (v, at, wrong) => (blank(v) ? undefined : NAME.test(v) ? String(v) : void wrong.push(`${at} 要是素材库 demos 下一个文件夹的名字，只有字母、数字、连字符，现在是 ${brief(v)}，没用上`));
+const BUILD = { 'id!': text, name: text, about: text, group: text, url: text, making: text, query: text, from: folder, panelFrom: folder, repo: text };
+const build = (v, at, wrong) => {
+    const d = fit(v, BUILD, at, wrong);
+    if (!d || d.url || d.making || NAME.test(d.from || d.id)) return d;
+    wrong.push(`${at}的 id 只能有字母、数字、连字符，现在是 ${brief(d.id)}，这一版打不开`);
+    return { ...d, making: '编号写错了' };
+};
 const SETTINGS = {
     title: text, about: text, project: text, library: text, preset: text, shell: text, port: number, limitMB: number, freeGB: number, everySeconds: number, quickSeconds: number, recent: number, reportImagesMB: number,
     pages: [text], states: [{ 'id!': text, name: text, tone: text }],
@@ -16,9 +27,9 @@ const SETTINGS = {
     lines: { registers: [text], shared: { name: text, places: [text] }, drafts: { own: text, take: number, films: number, most: number }, nocard: [text] },
     crew: { read: [{ 'path!': text, folders: text, id: text, 'line!': text, 'model!': text, effort: text, at: text, title: [text], self: text, about: [text], job: text, depth: number }], names: { '*': text }, models: { '*': text }, efforts: [text], minutes: number },
     pictures: [{ name: text, 'path!': text, book: text, depth: number }],
-    rounds: [{ 'id!': text, name: text, about: text, 'file!': text, repo: text, staleHours: number, holds: [text], tables: [{ 'file!': text, 'heading!': text, 'columns!': {} }], verdicts: [{ name: text, when: text, 'doc!': text, checks: [text] }] }],
+    rounds: [{ 'id!': text, of: text, name: text, about: text, 'file!': text, repo: text, staleHours: number, holds: [text], tables: [{ 'file!': text, 'heading!': text, 'columns!': {} }], verdicts: [{ name: text, when: text, 'doc!': text, checks: [text] }] }],
     tracks: [{ 'name!': text, about: text, 'file!': text, 'heading!': text, 'parts!': [text], repo: text, staleHours: number }],
-    demos: [{ 'id!': text, name: text, about: text, group: text, url: text, making: text, query: text, from: text, panelFrom: text, repo: text }],
+    demos: [build],
     panel: { query: text, mark: text, about: text },
     parts: [{ 'id!': text, 'file!': text, at: text, when: text, command: text }],
     overview: { sources: [{ 'id!': text, name: text, 'command!': text, seconds: number }] },

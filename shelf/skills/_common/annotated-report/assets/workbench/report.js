@@ -25,7 +25,7 @@ export function reports({ boot, api, link, stamp, listeners, afterWrite }) {
         };
         return [h('h1', null, '报告'),
             all.length || plain.length ? h('ul', { class: 'reports' }, all.map((r) => orSay(r, [], () => item(r))), plain.map((d) => h('li', { class: 'box', 'data-anchor': `报告/${d.id}` }, h('h2', null, h('a', { href: link('play', d.id) }, d.name || d.id)), d.about && h('p', null, d.about), h('p', { class: 'dim' }, ['以前的报告', d.when].filter(Boolean).join(' · '))))) : h('p', { class: 'empty' }, '还没有报告。做好第一份就会出现在这里。'),
-            boot().rounds?.length > 0 && h('section', null, h('h2', null, '评测会议记录'), h('div', { class: 'row' }, boot().rounds.map((r) => h('a', { class: 'chip', href: link('rounds', r.id) }, r.name))))];
+            boot().rounds?.length > 0 && h('section', null, h('h2', null, '评测会议记录'), h('div', { class: 'row' }, boot().rounds.map((r) => h('a', { class: 'chip', href: link('rounds', r.id) }, r.label || r.name))))];
     }
 
     // ---- one report ----
@@ -107,7 +107,7 @@ export function reports({ boot, api, link, stamp, listeners, afterWrite }) {
             h('a', { href: link('report'), 'aria-label': '所有报告' }, '‹ 报告'), ...(seat.name === 'index.html' ? [h('b', null, r.name || r.id)] : [h('b', null, `附带页面：${seat.titled || seat.name}`), h('small', null, `属于报告「${r.name || r.id}」`)]),
             many && (eds.length > 4 ? pick : h('nav', { class: 'editions', 'aria-label': '看报告第几期' }, eds)),
             now.updated && h('small', null, `内容更新于 ${stamp(now.updated)}${seat.news === 'done' ? '，刚换上' : ''}`),
-            round && h('a', { class: 'chip', href: link('rounds', round.id), onclick: open }, `会议记录：${round.name}`),
+            round && h('a', { class: 'chip', href: link('rounds', round.id), onclick: open }, `会议记录：${round.label || round.name}`),
             now.scripts && h('div', { class: 'reader-news', role: 'status' }, `这份报告的脚本太多（${now.scripts} 个），在有的浏览器里打不开。`),
             news.length > 0 && h('div', { class: 'reader-news', role: 'status' }, news)
         ].filter(Boolean));

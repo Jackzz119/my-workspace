@@ -21,6 +21,16 @@ export function h(tag, props, ...kids) {
 export const numberOf = (t, refs = []) => (t.links || []).find((l) => l?.text && l.text.toLowerCase() === t.id)?.text || (refs.some((r) => new RegExp(`^(?:${r.find})$`).test(String(t.id).toUpperCase())) ? t.id.toUpperCase() : '');
 export const nameless = (t) => !String(t.title ?? '').trim();
 export const nameOf = (t, refs) => (nameless(t) ? numberOf(t, refs) || '没有名字' : String(t.title));
+// The item of a meeting that a card means by its number. Two lines of work may go by the same numbers, each with a round of its
+// own (`repo`): a card's own line comes first, and a round that names no line is everybody's. A card of a line without one goes by
+// the round the others were made from (`of`). Of several the last one counts.
+export function itemOf(rounds, id, line) {
+    for (const some of [rounds.filter((r) => !r.repo || r.repo === line), rounds.filter((r) => !r.of), rounds]) {
+        const round = some.filter((r) => r.items.some((i) => i.id === id)).at(-1);
+        if (round) return { round, item: round.items.filter((i) => i.id === id).at(-1) };
+    }
+    return null;
+}
 // One of many that cannot be drawn says so in its own place; the others never notice
 export const orSay = (t, refs, make) => {
     try {

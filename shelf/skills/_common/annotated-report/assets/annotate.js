@@ -615,6 +615,8 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
         // its own words for a place, { loc, quote, shot } (shot: a promise of a picture to put in the note). `pick`: given
         // a tap in annotate mode, it may take it over (ask which of several things is meant) and return true. `extra`: given
         // that place, it may put something of its own in the note box, { el, read }; what read() gives goes into the note.
+        // `place`: the element a note is on, where the page knows better than its path; null when that is gone, undefined
+        // when it has nothing to say.
         note: (el, tag) => openComposer(el ? { ...target(el, summary(el)), tag } : { kind: 'n' }),
         // `stamp`: words of the page's own after a note's place in the copied list. `changed`: called when notes changed.
         // `put`: a note without the box, for a button that says it all; `remove`: one note, by its id.
@@ -626,6 +628,7 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
             if (n) unsend(n), (S.notes = S.notes.filter((x) => x !== n)), S.marks.delete(id), save(), paint();
         },
         about: null,
+        place: null,
         pick: null,
         under: null, // the page's own: how far down the window its bars reach, over which no frame is drawn
         extra: null,
@@ -846,7 +849,8 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
         if (m && m.el.isConnected && (!m.range || m.range.startContainer.isConnected)) return m;
         // written on another of the report's pages, or in another view of a page drawn by script
         if (!ours(n) || (window.__annotate.here && !window.__annotate.here(n))) return { el: null, range: null };
-        let el = n.kind !== 'n' && (host && n.kind === 'e' ? sameWords(n) : attempt(() => document.querySelector(n.path), null));
+        const known = window.__annotate.place ? attempt(() => window.__annotate.place(n)) : undefined;
+        let el = known !== undefined ? known : n.kind !== 'n' && (host && n.kind === 'e' ? sameWords(n) : attempt(() => document.querySelector(n.path), null));
         const range =
             n.kind === 't' && ((el && findText(el, n.quote, n.off || 0)) || findText(document.body, n.quote, 0));
         if (host && n.kind === 't') el = range && blockOf(range.startContainer); // the words are gone: not on others in their place
@@ -1526,6 +1530,7 @@ html[data-annotating] body :not([data-annotate-ui]){cursor:pointer!important}
     const leave = (el, to, ms = 160) => {
         if (!el || matchMedia('(prefers-reduced-motion: reduce)').matches || !el.animate) return el && el.remove();
         el.style.pointerEvents = 'none';
+        el.inert = true; // nobody writes in it any more: the page around it need not wait until it is gone
         const done = () => el.remove();
         el.animate([{}, to], { duration: ms, easing: 'cubic-bezier(.4,0,1,1)', fill: 'forwards' }).finished.then(done, done);
         // a background tab may not run the animation at all; it goes anyway

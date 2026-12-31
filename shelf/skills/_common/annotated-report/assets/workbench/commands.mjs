@@ -6,14 +6,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { presetOf } from './presets.mjs';
-import { ORDER, UNCLEAR, known, parts, progress, step, verdicts } from './states.mjs';
+import { STANDS, UNCLEAR, kindOf, known, parts, progress, step, verdicts } from './states.mjs';
 import { lacks, waysOf } from './ways.js';
 import { FILM, HERE, NONE, PICTURE, allNotes, backing, backup, backupDir, backupFile, backups, bringNote, changeNotes, elsewhere, full, homeOf, keep, locked, noteMark, openData, orphans, originalPath, ownClips, parseNotes, previewPath, readIndex, readJson, readLocks, readNotes, restore, setHome, sweep, writeJson, writeText } from './lib.mjs';
 import { collect, nowId, readDecisions, shut, snapshot } from './overview.mjs';
 import { bringBack, takeAlong } from './away.mjs';
 import { inkOf, readLists } from './pasted.js';
 import { current, isId as isReport, reportsOf, turn, update } from './editions.mjs';
-import { groups, howLong, letGo, listUnused, noteIdle, room, sayGone, signIn, total, whence } from './use.mjs';
+import { LAST, byHand, comeBack, deleteOut, groups, howLong, howSoon, inRecycle, letGo, listUnused, moveOut, noteIdle, room, sayAlone, sayGone, signBuild, signIn, strangers, total, whence } from './use.mjs';
 import { keepShell, keptShells, shellDir, shellId, shellsIn } from './shells.mjs';
 import { answered, hash, holding, underway } from './merge.mjs';
 import { nameOf } from './text.js';
@@ -68,7 +68,12 @@ const HELP = `工作台的命令。--data 指项目的数据目录，不写就�
                                           图、短片放在网页旁边，用相对地址引用；一个最多 60 MB，一份报告一共 500 MB
 
 每一期收尾清一次（工作台负责人做，规矩看 workbench-rules.md）
-  clean                                   列出没找到有谁在用的素材，写明是什么、多大、多久没用，存成一份带图的清单。这一版只列清单，不删东西；也别照着它手动删，有的可能还有人要
+  clean                                   列出没找到有谁在用的素材：是什么、多大、多久没用，存成一份带图的清单。什么也不动
+  clean <清单号> <编号…> --yes            用户看过清单、逐个点了头的才写（1 4 7，一个一个写）：挪进回收处，30 天里随时放得回来
+  clean --back                            回收处里有什么，各要再放几天
+  clean <回收编号…> --back                放回原处；写清单号，就把那一份里挪走的都放回来
+  clean <回收编号…> --delete              真的删掉，删了找不回来。只收放满 30 天、用户又逐个点过头的
+  clean --alone                           素材库里有没写来处的东西（旧版工作台收的就这样），用户说了没有别的项目在用，才跑
   clean --gone <路径>                     也用这个素材库的另一个项目已经不要了、读不到，它会拦着不让列；用户确定了才跑
   keep --drop <编号…>                     特意留下的这几样不用留了，以后没人用就会列出来
   archive <第几期> [--line 哪条线] [--with "线/东西"] [--but "线/东西"]
@@ -80,9 +85,11 @@ const HELP = `工作台的命令。--data 指项目的数据目录，不写就�
                                           开一张新卡；已经有的卡，写了哪几项就改哪几项
   card <名> --row "线/东西"                照登记表「做完的东西」里那一行填的：新卡会先照它填好，已有的卡只记上「跟到这一行了」
                                           用户锁住的那一处会拦下；用户同意改了，再加 --over-lock 放行
-  known <卡> [--text "哪里不对" --when now|plan|check|next --who 谁在改 --note A-10 --part 层名] [--drop 第几条]
-                                          这张卡已经知道的问题：正在改、打算改、放到下一期；只写卡名就列出来
-  verdict <哪一期> <报告.md> --name 名 --when "2026-12-26 00:04"   收一份独立验收，哪几条过了自动算进进度
+  known <卡> [--text "哪里不对" --when now|plan|check|next|leave --who 谁在改 --note A-10 --part 层名] [--drop 第几条]
+                                          这张卡已经知道的问题。now 正在改，plan 打算改，check 改好了等复验，next 放到下一期，leave 知道但不改。只写卡名就列出来
+  verdict <哪一期> <报告.md> --name 名 --when "2026-12-26 00:04" [--line 哪条线]   收一份独立验收，哪几条过了自动算进进度
+                                          几条线照同一份会议记录做、编号一样的，写 --line（repos 里的名字）：各算各的，不会盖掉
+  verdict <哪一期> --name 名 --line 哪条线   已经收进来的那一份，挪到它自己那条线去
   add <卡> version --name 名 --change "改了什么" --why "为什么" --by "谁验过" --img 图 [--commit 提交号]
   add <卡> version --part "5 格/背景" …    同上，但记在某一层上（没有这一层就新建）；可加 --raw 原图 --prompt 提示词编号
   add <卡> motion  --name 名 --img 动图 --what "看什么" --how "怎么做的"
@@ -107,7 +114,7 @@ const HELP = `工作台的命令。--data 指项目的数据目录，不写就�
 
 const [command = 'help', ...rest] = process.argv.slice(2);
 // Nothing stands after these. `--file` is one of them only where it asks for a file to be made; anywhere else it names one.
-const alone = (name) => ['preview', 'all', 'json', 'over-lock', 'here', 'yes', 'quick'].includes(name) || (name === 'file' && ['overview', 'report'].includes(command));
+const alone = (name) => ['preview', 'all', 'json', 'over-lock', 'here', 'yes', 'quick', 'back', 'delete', 'alone'].includes(name) || (name === 'file' && ['overview', 'report'].includes(command));
 const opts = {};
 const args = [];
 // Inside a command it is thrown, so that whatever lock is held is let go on the way out; said and ended with 1 at the bottom
@@ -141,13 +148,19 @@ const today = () => {
 };
 const count = (s) => [...String(s).replace(/\s/g, '')].length;
 const take = (data, files, original = true, stay) => {
-    const { ids, problems } = keep(data.library, files.map((file) => ({ file: path.resolve(file), original, stay })), { limitMB: data.config.limitMB });
+    const { ids, problems } = keep(data.library, files.map((file) => ({ file: path.resolve(file), original, stay })), { limitMB: data.config.limitMB, by: () => signIn(data) });
     for (const p of problems) console.error(p);
     if (ids.some((id) => !id)) fail('素材没收全，数据没改');
     return ids;
 };
 const isId = (v) => /^[0-9a-f]{16}\.\w+$/.test(v);
-const asset = (data, v) => (isId(v) ? v : take(data, [v])[0]);
+// A file, or the number of one that is there already. What only looks like a number is written down nowhere
+const asset = (data, v) => {
+    if (isId(v) && readIndex(data.library).assets[v] && [originalPath, previewPath].some((at) => fs.existsSync(at(data.library, v)))) return v;
+    if (!isId(v) || fs.existsSync(v)) return take(data, [v])[0];
+    const bin = inRecycle(data.library).bins.find((b) => b.key === v);
+    return fail(bin ? `${v} 在回收处，先放回来：wb clean ${bin.code} --back。什么也没写` : `素材库里没有 ${v} 这个编号。看看是不是写错了，或者直接给文件路径。什么也没写`);
+};
 // something the page puts up as a picture: a document taken in as one would be an empty frame there, and in the library for good
 const shows = (v) => PICTURE.test(v) || FILM.test(v);
 const picture = (data, v, what) => (shows(v) ? asset(data, v) : fail(`${what}要是图或短片（png、jpg、webp、gif、mp4、webm），没收：${v}`));
@@ -322,7 +335,7 @@ function pictures(data, problems) {
     const wants = latest.map((r) => ({ file: r.file, original: false }));
     const entries = Object.values(books).flatMap((b) => Object.values(b));
     for (const e of entries) for (const file of [e.file, ...e.refFiles].filter(Boolean)) wants.push({ file, original: !e.small, ...(e.small && { long: LARGE }) });
-    const got = keep(data.library, wants, { limitMB: data.config.limitMB });
+    const got = keep(data.library, wants, { limitMB: data.config.limitMB, by: () => signIn(data) });
     problems.push(...got.problems);
     const id = new Map(wants.map((w, i) => [w.file, got.ids[i]]));
     for (const [book, found] of Object.entries(books)) {
@@ -404,14 +417,17 @@ function tracks(data, problems, lines) {
         }
     });
 }
+// the repository a card names, or the first one there is
+const repoOf = (data, name) => (data.config.repos || []).find((r) => r.name === name) || data.config.repos?.[0] || fail('workbench.json 的 repos 里还没写仓库，查不了');
 // for each card: is it in the project yet, and what is already known to be wrong with it
 function standing(data, list, problems) {
     const files = new Map();
     const has = (name, file) => {
-        const repo = (data.config.repos || []).find((r) => r.name === name) || data.config.repos?.[0];
+        const repo = repoOf(data, name);
         if (!files.has(repo)) files.set(repo, new Set(git(data.at(repo.path), '-c', 'core.quotepath=off', 'ls-tree', '-r', '--name-only', repo.branch || 'HEAD').split('\n')));
         return files.get(repo).has(file);
     };
+    const first = data.config.repos?.[0]?.name;
     return Object.fromEntries(data.cards().map((card) => {
         let inGame = null;
         try {
@@ -419,12 +435,22 @@ function standing(data, list, problems) {
         } catch (err) {
             problems.push(`${card.name} ${presetOf(data.config).words.whether}：${err.message.split('\n')[0]}`);
         }
-        return [card.id, { inGame, known: known(card, list) }];
+        return [card.id, { inGame, known: known(card, list, card.repo || first) }];
     }));
 }
+// Two lines of work that go by the same meeting have a round each (`of`: which one it was made from). Which line a round is
+// about: `repo`, the first one when it does not say.
+const lineOf = (config, r) => r.repo || config.repos?.[0]?.name;
+const sameMeeting = (a, b) => (a.of || a.id) === (b.of || b.id) || a.file === b.file;
 function rounds(data, problems) {
     const P = presetOf(data.config);
     const names = P.steps.map(([name]) => name);
+    const { config } = data;
+    // beside its name, where another line has one of the same meeting. Only shown: the name itself is in the address of notes
+    const told = (r) => {
+        const line = lineOf(config, r);
+        return !r.name?.includes(line) && config.rounds.some((x) => sameMeeting(x, r) && lineOf(config, x) !== line) ? { label: `${r.name || r.id} · ${line}` } : {};
+    };
     return (data.config.rounds || []).map((r) => {
         try {
             const text = fs.readFileSync(data.at(r.file), 'utf8');
@@ -450,10 +476,10 @@ function rounds(data, problems) {
             if (!r.next) for (const i of items) if (i.state === UNCLEAR) problems.push(`${r.name} 的 ${i.id} 没写清做到哪：「${(i.now || '').slice(0, 30)}」里认不出是哪一步，开头写上 ${names.slice(1).join('、')} 之一`);
             const when = (r.verdicts || []).map((v) => Date.parse(/:/.test(v.when) ? v.when : `${v.when} 00:00`) || 0);
             const states = [...new Set(items.map((i) => i.state))];
-            return { id: r.id, name: r.name, about: r.about, next: r.next, states: r.next ? states : [...names, UNCLEAR].filter((s) => states.includes(s)), items, progress: r.next ? undefined : { key: `round/${r.id}`, name: r.name, ...progress(P, r, items), ...age(data, r, (r.tables || []).filter((t) => t.columns.now !== undefined), Math.max(0, ...when)) } };
+            return { id: r.id, name: r.name, ...told(r), about: r.about, next: r.next, repo: r.repo, of: r.of, states: r.next ? states : [...names, UNCLEAR].filter((s) => states.includes(s)), items, progress: r.next ? undefined : { key: `round/${r.id}`, name: r.name, ...progress(P, r, items), ...age(data, r, (r.tables || []).filter((t) => t.columns.now !== undefined), Math.max(0, ...when)) } };
         } catch (err) {
             problems.push(`读不到「${r.name}」的会议记录：${err.message}`);
-            return { id: r.id, name: r.name, about: r.about, items: [], states: [] };
+            return { id: r.id, name: r.name, ...told(r), about: r.about, repo: r.repo, of: r.of, items: [], states: [] };
         }
     });
 }
@@ -463,7 +489,7 @@ function code(data, problems) {
     const read = (c) => {
         // a script that is in no repository is kept in the library and read there
         if (c.doc) return fs.readFileSync(originalPath(data.library, c.doc), 'utf8').split(/\r?\n/);
-        const repo = (data.config.repos || []).find((r) => r.name === c.repo) || data.config.repos?.[0];
+        const repo = repoOf(data, c.repo);
         const ref = c.ref || repo.branch || 'HEAD';
         const key = `${repo.path}|${ref}|${c.file}`;
         if (!texts.has(key)) texts.set(key, git(data.at(repo.path), 'show', `${ref}:${c.file}`).split(/\r?\n/));
@@ -565,7 +591,7 @@ function wip(data, told, list, before, problems) {
     problems.push(...ownClips(data.library));
     const groups = drafts(told, list, problems, data.config.lines?.drafts);
     const files = groups.flatMap((g) => g.files.filter((f) => !f.film));
-    const got = keep(data.library, files.map((f) => ({ file: f.file, original: false, long: LARGE })), { limitMB: data.config.limitMB });
+    const got = keep(data.library, files.map((f) => ({ file: f.file, original: false, long: LARGE, found: true })), { limitMB: data.config.limitMB, by: () => signIn(data) });
     problems.push(...got.problems);
     files.forEach((f, i) => (f.id = got.ids[i]));
     const { assets } = readIndex(data.library);
@@ -585,7 +611,7 @@ function covers(data, lines, problems) {
         delete x[k];
     }
     if (!named.length) return;
-    const got = keep(data.library, named.map(([x, k]) => ({ file: x[k], original: false, ...(k === 'pic' && { long: LARGE }) })), { limitMB: data.config.limitMB });
+    const got = keep(data.library, named.map(([x, k]) => ({ file: x[k], original: false, found: true, ...(k === 'pic' && { long: LARGE }) })), { limitMB: data.config.limitMB, by: () => signIn(data) });
     problems.push(...got.problems);
     named.forEach(([x, k], i) => (x[k] = got.ids[i] || undefined));
 }
@@ -603,24 +629,26 @@ function filled(data, lines) {
     }
 }
 const SAID = [['怎么做', 'how'], ['代码', 'code'], ['终稿吗', 'final'], ['已知问题', 'issue'], ['谁做的', 'by'], ['图', 'pic'], ['图', 'shown']];
-const rowsLeft = (data, problems = []) => {
-    const lines = registers(data, problems);
+const rowsLeft = (data, lines) => {
     filled(data, lines);
     return lines.flatMap((l) => l.done).filter((d) => (!d.cards.length || d.stale) && !data.config.lines?.nocard?.includes(d.at));
 };
 function showRows(data) {
     if (!data.config.lines?.registers?.length) return console.log('这个项目没有登记表。进度记在别处、工作台直接去读的，用不着；要用的话，在 workbench.json 的 lines.registers 写上它们在哪');
     const problems = [];
-    const left = rowsLeft(data, problems);
+    const lines = registers(data, problems);
+    const left = rowsLeft(data, lines);
     for (const p of problems) console.error(p);
     for (const d of left) console.log(`${d.stale ? `改过了，卡还是旧的（${d.cards.map((c) => c.id).join('、')}）` : '还没有卡'}：${d.at}\n${SAID.filter(([, k]) => d[k]).map(([name, k]) => `    ${name}：${d[k]}`).join('\n')}`);
-    console.log(left.length ? `共 ${left.length} 样。填好了卡，再记上：card <卡> --row "线/东西"` : '登记表里做完的东西，都有卡，也都没再变');
+    const all = problems.length ? '读到的登记表里，做完的东西都有卡，也都没再变。没读到的、写得不对的，在上面' : '登记表里做完的东西，都有卡，也都没再变';
+    console.log(left.length ? `共 ${left.length} 样。填好了卡，再记上：card <卡> --row "线/东西"` : lines.length ? all : '一份登记表也没读到，说不出哪些做完的东西还没有卡');
 }
 // What was finished in a period goes out of the registers into that period's own files. First it only says what would go.
 function archive(data, round) {
     if (!data.config.lines?.registers?.length) return console.log('这个项目没有登记表，进度记在别处，没有要挪的');
-    const problems = [];
-    const lines = registers(data, problems);
+    const [problems, none] = [[], []];
+    const lines = registers(data, problems, none);
+    for (const n of none) console.error(n);
     if (problems.length) fail(`登记表没读全，先弄好再挪：\n${problems.join('\n')}`);
     filled(data, lines);
     const P = presetOf(data.config);
@@ -737,7 +765,7 @@ function refresh(data) {
         return true;
     });
     if (!newest) console.log('读的时候有一次更晚开始的已经写好了，这一次的不盖上去');
-    noteIdle(data);
+    for (const b of noteIdle(data)) console.log(`从回收处放回来了：${b.name}，又有人在用（${b.where}）`);
     if (now.room) tight(data, now.room);
     for (const p of problems) console.error(p);
     for (const o of old) console.error(`${o.name} 的模型旧了：项目里的 ${o.file} 变过，要重新收一版`);
@@ -913,29 +941,74 @@ function knownIn(data, name) {
         if (!list[opts.drop - 1]) fail(`没有第 ${opts.drop} 条`);
         console.log(`去掉了：${list.splice(opts.drop - 1, 1)[0].text}`);
     } else if (opts.text) {
-        if (!ORDER.includes(opts.when)) fail('--when 写 now（正在改）、plan（打算改）、check（改好了等复验）或 next（放到下一期）');
+        if (!Object.hasOwn(STANDS, opts.when)) fail(`--when 写 ${Object.entries(STANDS).map(([k, name]) => `${k}（${name}）`).join('、')} 之一`);
         if (opts.when === 'now' && !opts.who) fail('正在改的要写 --who 谁在改');
-        list.push({ text: opts.text, when: opts.when, ...Object.fromEntries(['who', 'note', 'part'].filter((k) => opts[k]).map((k) => [k, opts[k]])), since: today() });
+        const one = { text: opts.text, ...(opts.when === 'leave' ? { when: 'plan', leave: true } : { when: opts.when }), ...Object.fromEntries(['who', 'note', 'part'].filter((k) => opts[k]).map((k) => [k, opts[k]])), since: today() };
+        list.push(one);
+        if (kindOf(one) !== opts.when) console.log(`注意：这句话写的是不改，页面上会显示成「${STANDS[kindOf(one)]}」。还是要改的，去掉这一条，换个说法再写`);
         lengths([opts.text]);
-    } else return console.log(list.map((k, i) => `${i + 1}. [${k.when}] ${k.text}${k.who ? `（${k.who}）` : ''}`).join('\n') || '没有写过');
+    } else return console.log(list.map((k, i) => `${i + 1}. [${STANDS[kindOf(k)] || k.when}] ${k.text}${k.who ? `（${k.who}）` : ''}`).join('\n') || '没有写过');
     writeJson(data.cardFile(card.id), card);
 }
 const addVerdict = (data, id, report) => data.one(() => verdictIn(data, id, report));
 function verdictIn(data, id, report) {
     const file = path.join(data.root, 'workbench.json');
     const config = readJson(file);
-    const round = (config.rounds || []).find((r) => r.id === id || r.name === id);
-    if (!round || !report || !opts.name) fail('用法：verdict <哪一期> <报告.md> --name 名 [--when 时间]');
-    const n = Object.keys(verdicts(fs.readFileSync(report, 'utf8'))).length;
-    if (!n) fail('报告里没有认得的表：第一格写编号（A-1），第二格写过或不过');
-    const entry = { name: opts.name, when: opts.when || today(), doc: asset(data, report) };
+    const all = config.rounds || [];
+    const given = all.find((r) => r.id === id || r.name === id);
+    const lines = (data.config.repos || []).map((r) => r.name).filter(Boolean);
+    const many = lines.length > 1;
+    const [line, second] = opts.line || [];
+    if (!given || !opts.name || !(report || line) || second) fail(`用法：verdict <哪一期> <报告.md> --name 名 [--when 时间]${many ? ` [--line ${lines.join('|')}]` : ''}`);
+    if (line && !lines.includes(line)) fail(many ? `没有「${line}」这条线，能写：${lines.join('、')}（workbench.json 里 repos 的名字）` : '这个项目只有一条线，不用写 --line');
+    const mine = all.filter((r) => sameMeeting(r, given));
+    const whose = (r) => lineOf(data.config, r);
+    // each line has a round of its own, with its own results: one that is not there yet is made from this one
+    const roundOf = () => {
+        const found = [given, ...mine].find((r) => whose(r) === line);
+        if (found) return found;
+        const name = given.name || given.id;
+        const own = { id: '', of: given.of || given.id, name: name.includes(whose(given)) ? name.replace(whose(given), line) : `${name} · ${line}`, ...Object.fromEntries(['about', 'file', 'holds', 'staleHours'].filter((k) => given[k] !== undefined).map((k) => [k, given[k]])), repo: line, verdicts: [] };
+        for (let n = 2; !own.id || all.some((r) => r.id === own.id); n++) own.id = `${own.of}-${n}`;
+        all.splice(all.indexOf(mine.at(-1)) + 1, 0, own);
+        console.log(`「${line}」这条线照同一份会议记录单独算一期：「${own.name}」（${own.id}）。没有做到哪的表，没验过的条目先算没开始；有表的写进 workbench.json 这一期的 tables`);
+        return own;
+    };
+    if (!report) {
+        const had = mine.flatMap((r) => (r.verdicts || []).filter((v) => v.name === opts.name && (!opts.when || v.when === opts.when)).map((v) => [r, v]));
+        const every = () => mine.flatMap((r) => (r.verdicts || []).map((v) => `「${v.name}」（${v.when}，在「${r.name || r.id}」）`)).join('、') || '一份也没有';
+        if (had.length !== 1) fail(`${had.length ? '同名的不止一份，加 --when 写明是哪一份' : '没有这一份'}。这几期收过的：${every()}`);
+        const [[from, v]] = had;
+        if (whose(from) === line) return console.log(`「${v.name}」本来就算在「${line}」`);
+        const to = roundOf();
+        from.verdicts = from.verdicts.filter((x) => x !== v);
+        (to.verdicts ||= []).push(v);
+        writeJson(file, config);
+        return console.log(`「${v.name}」从「${from.name || from.id}」挪到了「${to.name || to.id}」。refresh 以后两边各算各的`);
+    }
+    const odd = {};
+    const found = verdicts(fs.readFileSync(report, 'utf8'), odd);
+    const unread = Object.entries(odd).map(([at, cell]) => `${at}「${cell.length > 20 ? `${cell.slice(0, 20)}…` : cell}」`);
+    const some = `${unread.slice(0, 8).join('、')}${unread.length > 8 ? ` 等 ${unread.length} 条` : ''}`;
+    if (!Object.keys(found).length) fail(`报告里没有认得的表：第一格写编号（A-1），第二格写过或没过（不过也认）${some && `。有编号、认不出结果的：${some}`}`);
+    // the numbers alone do not tell a line's second check from another line's first: one of them would take the place of the other
+    const before = line || !many ? [] : (given.verdicts || []).filter((v) => { try { return Object.keys(verdicts(fs.readFileSync(originalPath(data.library, v.doc), 'utf8'))).some((at) => found[at]); } catch { return false; } });
+    if (before.length) fail(`「${given.name || given.id}」里已经有同样编号的结果：${before.map((v) => `「${v.name}」（${v.when}）`).join('、')}。后收的会盖掉先收的，先说清这一份是哪条线的：
+  同一条线再验一遍：加 --line ${whose(given)}
+  别的线的：加 --line ${lines.filter((l) => l !== whose(given)).join(' 或 ')}，各算各的
+什么也没写`);
+    const doc = asset(data, report); // before a round is made for it: when it cannot be taken nothing has been said yet
+    const round = line ? roundOf() : given;
+    const entry = { name: opts.name, when: opts.when || today(), doc };
     if (opts.who || opts.model) (opts.checked ||= []).push([opts.who || NONE, opts.model, opts.effort].filter(Boolean).join('|'));
     for (const k of ['who', 'model', 'effort']) delete opts[k];
     credit(data, entry);
     (round.verdicts ||= []).push(entry);
     writeJson(file, config);
     if (!entry.checks) console.log('注意：没写是谁验的，加 --checked "谁|模型|档位" 或会话编号');
-    console.log(`收好了，里面判了 ${n} 条。refresh 以后算进进度`);
+    if (some) console.log(`注意：这几条认不出过没过，没算：${some}。第二格要以过或没过开头`);
+    const passed = Object.values(found).filter((v) => v.pass).length;
+    console.log(`收好了，${many ? `算在「${whose(round)}」${line ? '' : '这条线上，不是这条线的写 --line'}，` : ''}里面判了 ${Object.keys(found).length} 条：过 ${passed}，没过 ${Object.keys(found).length - passed}。refresh 以后算进进度`);
 }
 // A build is kept as it is and shown to anybody at this page: nothing in it may lead to a file outside of its folder
 function takeFolder(dir, to) {
@@ -976,10 +1049,13 @@ function addDemo(data, id, dir) {
     if (!dir || !fs.existsSync(path.join(dir, 'index.html'))) fail(`这个目录里没有 index.html：${dir}`);
     const to = path.join(data.library, 'demos', id);
     if (fs.existsSync(to)) fail(`已经有 ${id} 了，构建收进来就不改，换个编号`);
+    const lying = inRecycle(data.library).bins.find((b) => b.key === `demos/${id}`);
+    if (lying) fail(`${id} 在回收处。要的就是它，放回来：wb clean ${lying.code} --back；是新的一版，换个编号`);
     const item = { id, name: opts.name || id, about: opts.about || '', when: opts.when || today(), ...looks() };
     takeFolder(dir, to);
     for (const k of ['query', 'commit', 'group', 'panel']) if (opts[k]) item[k] = opts[k];
     if (data.config.panel?.mark && !panelIn(to, data.config.panel.mark)) item.panel = false;
+    signBuild(data, id);
     change((demos) => demos.push(item));
     if (!item.cover) console.log(`还没有封面，先用占位图。拍一张盘面补上：wb demo ${id} --cover 图`);
     console.log(`收好了：http://${id}.localhost:${data.config.port || 5180}/（页面开着才打得开）`);
@@ -1064,27 +1140,72 @@ function reportNext(data, id, from) {
     console.log(`翻好了：${id} 现在是报告第 ${got.n} 期，上一期还看得到`);
     if (got.carried.length) console.log(`还没处理的 ${got.carried.length} 条跟到了这一期：\n${got.carried.map((n) => `  ${n.id}@${noteMark(n)}  ${(n.note || n.tag || '').slice(0, 40)}`).join('\n')}`);
 }
-// ---- what nobody uses any more: listed, and nothing else ----
+// ---- what nobody uses any more: listed; into the recycle place and back; and only then deleted ----
 const FEW = 30;
+const inShort = (x) => `${x.kind}  ${x.name}  ${total([x])}`;
+const binned = (list, more = () => '') => list.map((x) => `  ${x.code}  ${inShort(x)}${more(x)}`).join('\n');
+const stayed = (list) => list.length && console.log(`没动：\n${list.map((x) => `  ${x.n || x.code}  ${x.name}：${x.why}`).join('\n')}`);
+// Written out one by one: a stretch of numbers, or 「all」, is not what somebody has looked at and agreed to
+const each = (list, how) => (list.length && list.every((x) => how.test(x)) ? list : fail('编号要一个一个写出来，用户点过头的才写。不收「3-8」这样一段一段的，也不收「全部」。什么也没动'));
 function clean(data) {
+    const asked = ['gone', 'alone', 'yes', 'back', 'delete'].filter((k) => opts[k]);
+    if (asked.length > 1) fail(`--${asked.join('、--')} 一次只写一个。什么也没动`);
     if (opts.gone) return sayGone(data, opts.gone), console.log(`记下了：${path.resolve(opts.gone)} 不在了，以后不再等它`);
-    if (opts.yes) fail('这一版只列清单，不删东西。什么也没动');
+    if (opts.alone) {
+        const n = sayAlone(data);
+        return console.log(n ? `记下了：用户说没有别的项目在用这个素材库。没写来处的 ${n} 样以后不再问；再有没写来处的进来，还会停下来问` : '素材库里的东西都写着是哪个项目收的，不用跑这一句');
+    }
+    const which = args.flatMap((x) => x.split(/[,，、]/)).filter(Boolean);
+    if (opts.yes) {
+        if (!which.length) fail('写明是哪份清单、哪几个编号：wb clean <清单号> <编号…> --yes。还没有清单，先跑 wb clean 列一份给用户看。什么也没动');
+        const { gone, left } = moveOut(data, which[0], each(which.slice(1), /^\d+$/));
+        if (gone.length) console.log(`挪进回收处 ${gone.length} 样，${total(gone)}：\n${binned(gone)}\n30 天里随时放得回来：wb clean <回收编号…> --back。满 30 天、用户再逐个点头，才能真删；真删了找不回来`);
+        stayed(left);
+        if (!gone.length) process.exitCode = 1;
+        return;
+    }
+    if (opts.back && which.length) {
+        const { back, left } = comeBack(data, which);
+        if (back.length) console.log(`放回原处 ${back.length} 样：\n${binned(back, (b) => (b.stays.length ? '  原处已经又有一份，回收处的这一份没动' : ''))}`);
+        stayed(left);
+        if (left.length) process.exitCode = 1;
+        return;
+    }
+    if (opts.back) {
+        const { bins, unread } = inRecycle(data.library);
+        console.log(bins.length ? `回收处里有 ${bins.length} 样，${total(bins)}：\n${binned(bins, (b) => `  ${howSoon(b)}${b.left === false ? `。${LAST}` : ''}`)}\n放回原处：wb clean <回收编号…> --back` : '回收处是空的');
+        if (unread.length) console.log(`回收处里还有 ${unread.length} 个看不懂的文件夹，没有动：${unread.join('、')}`);
+        return;
+    }
+    if (opts.delete) {
+        const { gone, left } = deleteOut(data, each(which, /^[0-9a-f]{6}-\d+$/));
+        if (gone.length) console.log(`真的删掉了 ${gone.length} 样，腾出 ${total(gone)}，找不回来了：\n${binned(gone)}`);
+        stayed(left);
+        if (!gone.length) process.exitCode = 1;
+        return;
+    }
+    if (which.length) fail('要把清单上的挪进回收处，后面加 --yes；放回来加 --back；真删加 --delete。只想列清单，就只写 wb clean。什么也没动');
     const got = listUnused(data);
     const { go, soon, stay } = got;
+    if (got.odd.n) console.log(`先看这一句：${strangers(got.odd, got.who)}。先问用户，用户说没有，跑 wb clean --alone。说清楚以前一样也不能清`);
+    for (const b of got.back) console.log(`从回收处放回来了：${b.name}，又有人在用（${b.where}）`);
+    for (const s of got.wrong) console.log(`回收处里有一样没理顺：${s}`);
     console.log(`看过这些地方：${got.looked.join('；')}；加上批注和它的备份、报告、回放`);
-    for (const x of go.slice(0, go.length > FEW ? 10 : FEW)) console.log(`没人用  ${x.n}. ${x.kind}  ${x.name}  ${total([x])}  ${[howLong(x, got), whence(x), x.left === false && '原来的文件已经没有了'].filter(Boolean).join('，')}  ${x.key}`);
+    for (const x of go.slice(0, go.length > FEW ? 10 : FEW)) console.log(`没人用  ${x.n}. ${x.kind}  ${x.name}  ${total([x])}  ${[howLong(x, got), whence(x), x.left === false && LAST].filter(Boolean).join('，')}  ${x.key}`);
     if (go.length > FEW) console.log('（上面是最大的 10 样，全部在清单里）');
     const what = (list) => `${list.length} 样，${total(list)}（${groups(list).map(([kind, l]) => `${kind} ${l.length}`).join('，')}）`;
     console.log(`没人用满 7 天的：${go.length ? what(go) : '没有'}`);
     if (soon.length) console.log(`没人用、还不到 7 天的：${what(soon)}`);
     if (stay.length) console.log(`留底的：${what(stay)}`);
+    if (got.holds.length) console.log(byHand(got));
+    if (got.bins.length) console.log(`回收处里的：${what(got.bins)}，看是哪些、各要再放几天：wb clean --back`);
     if (got.page) console.log(`清单带图，用浏览器打开：${got.page}`);
-    console.log('这一版只列清单，不删东西。也别照着它手动删：卡片文件坏了的、用旧版工作台又共用这个素材库的项目，它们要的认不出来，可能也在上面');
+    if (go.length) console.log(`这些都还没动，也别自己动手删。把清单给用户看，用户逐个说了哪几个可以清，再跑：wb clean ${got.number} <编号…> --yes。先挪进回收处，30 天里放得回来`);
     tight(data);
 }
 // the reader is told while there is still some room, by whoever sees this
 const tight = (data, say = room(data).say) => {
-    if (say) console.log(`提醒：${say}。告诉用户：这一版的工作台还不能删没人用的素材，把上限调大（workbench.json 的 limitMB），或者先把硬盘腾一腾`);
+    if (say) console.log(`提醒：${say}。告诉用户，由用户定：跑 wb clean 列出没人用的，点了头的挪进回收处，就不再算进上限（硬盘要等放满 30 天真删了才腾得出来）；或者把上限调大（workbench.json 的 limitMB），把硬盘上别的东西腾一腾`);
 };
 
 // What is on this project's port: nothing (closed), this project's workbench (here), another project's (other), or
@@ -1132,6 +1253,18 @@ async function begun(data, id) {
 }
 // Stop this project's own server and nothing else. The number written down when it started, the number the one on the port
 // gives itself, and the project it says it serves must all agree; a process is never looked for by name.
+const alive = (pid) => { try { return !!pid && process.kill(pid, 0); } catch (err) { return err.code !== 'ESRCH'; } };
+// Once a process has ended, its number may be given to another program: that one is not waited for, and never ended
+const isRefresh = (pid) => {
+    if (!Number.isInteger(pid) || !alive(pid)) return false;
+    const [cmd, ...a] = process.platform === 'win32' ? ['powershell', '-NoProfile', '-Command', `(Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}').CommandLine`] : ['ps', '-ww', '-o', 'command=', '-p', String(pid)];
+    try {
+        const started = process.platform === 'linux' ? fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').replaceAll('\0', ' ') : execFileSync(cmd, a, { encoding: 'utf8', windowsHide: true, timeout: 10e3, stdio: ['ignore', 'pipe', 'ignore'] });
+        return /wb\.mjs["']?\s+refresh\b/.test(started);
+    } catch {
+        return false;
+    }
+};
 async function stop(data) {
     const { pid } = readJson(data.auto('serve.json'), {});
     const port = data.config.port || 5180;
@@ -1143,7 +1276,13 @@ async function stop(data) {
     process.kill(pid);
     for (let i = 0; i < 25 && (await isOpen(data)); i++) await new Promise((r) => setTimeout(r, 100));
     if (await isOpen(data)) fail(`停的信号发给了 ${pid}，它还开着`);
-    for (const dir of [data.root, data.auto('.'), data.library, backupDir(data)]) sweep(dir, pid);
+    // It had sent for another look at the project, which goes on by itself and writes when it is through: after this has said
+    // that the page is stopped, nothing is written any more
+    const last = isRefresh(who.reading) ? who.reading : 0;
+    const over = async (ms) => { for (let i = 0; alive(last) && i * 100 < ms; i++) { if (i === 10) console.log('等它把最后一次重新读做完……'); await new Promise((r) => setTimeout(r, 100)); } };
+    await over(+process.env.WB_STOP_MS || 15e3);
+    if (isRefresh(last)) process.kill(last), await over(900);
+    for (const dir of [data.root, data.auto('.'), data.library, backupDir(data)]) for (const p of [pid, who.reading].filter(Boolean)) sweep(dir, p);
     console.log(`页面停了：${data.config.title}（进程 ${pid}，端口 ${port}）。登记照旧，写的东西下次打开都在`);
 }
 async function overview(data) {
@@ -1248,6 +1387,10 @@ function sayTaken(data, notes) {
     for (const x of notes.filter((y) => y.altered)) console.log(`提醒：${x.id} 的字数对得上，字却和那一页上写的不一样，收的是贴来的样子。和聊天里的原文对一遍，是存的时候走了样，就存对了再收一次`);
     const bare = notes.filter((x) => x.bare && x.kind !== 'n').length;
     if (bare) console.log(`提醒：有 ${bare} 条没带位置，贴回来的可能不全，只能照引的原文去找`);
+    // What was pressed stands last in the place people read, after a name that may have such parts itself: only the lines
+    // for the tool say which it is
+    const last = notes.flatMap((x) => { const parts = x.bare && !x.tag ? (x.loc || '').split(' · ') : []; return parts.length > (x.thing ? 2 : 1) ? [`${x.id}「${parts.at(-1)}」`] : []; });
+    if (last.length) console.log(`提醒：这几条位置末尾的字可能是点的标签，认不出来，没有记成标签：${last.join('、')}。请用户再点一次「复制」，把整段重新贴来，再收一次就补上`);
     for (const x of notes.filter((y) => y.imgs?.length)) console.log(`提醒：${x.id} 附了 ${x.imgs.length} 张图，还在发出去的那一页里，没有收进来：${x.imgs.join(' ')}`);
     const not = notes.filter((x) => x.is === 'other');
     for (const { old, ...x } of not) {
@@ -1408,6 +1551,7 @@ function home(data) {
 function check(data) {
     const index = readIndex(data.library).assets;
     const problems = [];
+    const lying = new Map(inRecycle(data.library).bins.map((b) => [b.key, b.code]));
     const KNOWN = new Set('rows id name group brief about cover state notes open concept made game repo known model versions variants layers prompts motions effects pitches records missing gists hands checks drew'.split(' '));
     const crew = readCrew(data);
     const ways = waysOf(data.config);
@@ -1415,7 +1559,7 @@ function check(data) {
     problems.push(...data.wrong, ...P.wrong.map((w) => `workbench.json：${w}`));
     const walk = (v, at) => {
         if (typeof v === 'string' && isId(v)) {
-            if (!index[v]) problems.push(`${at}：素材库里没有 ${v}`);
+            if (!index[v]) problems.push(lying.has(v) ? `${at}：${v} 在回收处。放回来：wb clean ${lying.get(v)} --back` : `${at}：素材库里没有 ${v}`);
             else if (!fs.existsSync(originalPath(data.library, v)) && !fs.existsSync(previewPath(data.library, v))) problems.push(`${at}：${v} 的文件不见了`);
             else if (index[v].changed) console.log(`提醒：${at} 的短片「${index[v].name}」收进来以后，原文件又重录过，留着的那一份也跟着变了（以前的版本没有另拷一份）。原来那段别处还有的，重新收一次`);
         } else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) walk(x, `${at}/${k}`);
@@ -1448,13 +1592,17 @@ function check(data) {
     for (const d of data.config.demos || []) {
         walk({ cover: d.cover, clip: d.clip }, `试玩/${d.name}`);
         if (!d.url && !d.cover) console.log(`提醒：试玩「${d.name}」还没有封面，页面上是占位图`);
+        for (const id of new Set([d.from || d.id, d.panelFrom])) if (!d.url && lying.has(`demos/${id}`)) problems.push(`试玩「${d.name}」：demos/${id} 在回收处。放回来：wb clean ${lying.get(`demos/${id}`)} --back`);
         const dir = path.join(data.library, 'demos', d.panelFrom || d.from || d.id); // the one that is opened for its panel
         if (d.panelFrom && !d.url && !fs.existsSync(dir)) problems.push(`试玩「${d.name}」：换了新面板的那一份不在：demos/${d.panelFrom}`);
         if (data.config.panel?.mark && !d.url && d.kind !== 'report' && fs.existsSync(dir) && panelIn(dir, data.config.panel.mark) === (d.panel === false)) problems.push(`试玩「${d.name}」：${d.panel === false ? '写着没有调试面板，构建里其实有' : '构建里没有调试面板，要写 "panel": false'}`);
     }
-    const left = rowsLeft(data).length;
+    const none = [];
+    const told = registers(data, problems, none);
+    for (const n of none) console.log(`提醒：${n}`);
+    const left = rowsLeft(data, told).length;
     if (left) console.log(`提醒：登记表里做完的东西，有 ${left} 样还没有卡，或者写的变了。看是哪些：rows`);
-    const figures = [...rounds(data, problems).flatMap((r) => r.progress || []), ...tracks(data, problems, registers(data, problems))];
+    const figures = [...rounds(data, problems).flatMap((r) => r.progress || []), ...tracks(data, problems, told)];
     for (const p of figures) console.log(`进度：${p.name} ${p.percent}%，验过 ${p.checked} / ${p.of} ${p.unit}`);
     for (const p of lagging(figures)) console.log(`提醒：${p}`);
     tight(data);
@@ -1496,7 +1644,6 @@ else {
     }
     if (data) signIn(data);
     backing.on = true;
-    atWork = true;
     const run = {
         serve: async () => { setHome(data.root); (await import('./server.mjs')).serve(data.root); }, start: () => begun(data, args[0]),
         refresh: () => refresh(data), quiet: () => quiet(data, args[0]), check: () => check(data), rows: () => showRows(data), notes: () => showNotes(data), doing: () => start(data, args), done: () => finish(data, args), card: () => addCard(data, args[0]), add: () => addTo(data, args[0], args[1]), known: () => setKnown(data, args[0]), verdict: () => addVerdict(data, args[0], args[1]), demo: () => addDemo(data, args[0], args[1]),
@@ -1504,13 +1651,14 @@ else {
         version: () => version(data), pin: () => pin(data), upgrade: () => upgrade(data), backup: () => backUp(data), restore: () => putBack(data, args[0]), home: () => home(data), report: () => report(data, args[0], args[1]), 'report-next': () => reportNext(data, args[0], args[1]), clean: () => clean(data),
         who: () => who(data, args[0]), hand: () => addHand(data, args[0]), archive: () => archive(data, args[0]),
         size: () => {
-            const { used, free } = room(data);
-            console.log(`素材库 ${(used / 2 ** 20).toFixed(0)} MB，上限 ${data.config.limitMB || '没设'} MB${free === undefined ? '' : `，这个硬盘还剩 ${(free / 2 ** 30).toFixed(1)} GB`}：${data.library}`);
+            const { used, apart, free } = room(data);
+            console.log(`素材库 ${(used / 2 ** 20).toFixed(0)} MB，上限 ${data.config.limitMB || '没设'} MB${apart ? `，回收处另有 ${(apart / 2 ** 20).toFixed(0)} MB` : ''}${free === undefined ? '' : `，这个硬盘还剩 ${(free / 2 ** 30).toFixed(1)} GB`}：${data.library}`);
             tight(data);
         },
         keep: () => opts.drop ? console.log(`不再特意留着：${letGo(data, [opts.drop, ...args]).join('、')}。以后没人用，wb clean 会列出来`) : take(data, args, !opts.preview, true).forEach((id, i) => console.log(`${id}  ${args[i]}`))
     }[command];
     if (!run) fail(`没有「${command}」这个命令\n\n${HELP}`);
+    atWork = true;
     try {
         await run();
     } catch (err) {

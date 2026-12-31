@@ -106,7 +106,7 @@ export function takeIn(data, id, from) {
         const content = fs.readFileSync(file);
         const blob = blobOf(content, path.extname(name));
         // what is there already is counted in what there is, and what this page has twice is stored once
-        if (!there(data, id, blob, bytes) && (room -= bytes) < 0) throw new Error(`这份报告所有期的图和短片加起来超过 ${ALL} MB 了，这一版的工作台还不能删旧的。把图和短片压小，或者另开一份报告`);
+        if (!there(data, id, blob, bytes) && (room -= bytes) < 0) throw new Error(`这份报告所有期的图和短片加起来超过 ${ALL} MB 了。里面没人用的用 wb clean 清掉；都还在用，就把图和短片压小，或者另开一份报告`);
         files[name] = store(data, id, content, '', blob);
         sizes[files[name]] = bytes;
     }
@@ -135,7 +135,7 @@ export function takeIn(data, id, from) {
 // ---- putting it down ----
 const whole = (data, id, got) => {
     const lost = Object.entries(got.sizes).filter(([blob, bytes]) => !there(data, id, blob, bytes)).map(([blob]) => blob);
-    if (lost.length) throw new Error(`刚收进来的文件少了 ${lost.length} 个，可能有人同时在清理。什么也没改，再跑一次就好`);
+    if (lost.length) throw new Error(`刚收进来的文件少了 ${lost.length} 个，可能正好有人把它们清进了回收处。什么也没改，再跑一次就好`);
 };
 const same = (e, got) => e.page === got.page && JSON.stringify(Object.entries(e.files || {}).sort()) === JSON.stringify(Object.entries(got.files).sort());
 const sameGaps = (e, got) => JSON.stringify(e.missing || []) === JSON.stringify(got.missing);
@@ -257,31 +257,37 @@ export function markLost(data, reports = {}) {
     return out;
 }
 
-// ---- what nothing points at any more: only listed ----
+// ---- what nothing points at any more ----
 const signFile = (data) => path.join(reportsDir(data), 'used-by.json');
 const sign = (data) => {
     const list = readJson(signFile(data), []);
     const me = path.resolve(data.home || data.root);
     if (!list.includes(me)) writeJson(signFile(data), [...list, me]);
 };
+// Every file some edition of a report shows, in any project that uses this library: <report>/<file>
+export function usedFiles(data) {
+    const used = new Set();
+    const take = (file) => { for (const [id, r] of Object.entries(readJson(file).reports || {})) for (const e of r.editions) for (const b of blobsOf(e)) used.add(`${id}/${b}`); };
+    // whatever cannot be read might be the one that needs a file: then there is no list
+    const { copies: books, unreadable } = allBackups(data); // every project's that uses this library
+    if (unreadable.length) throw new Error(`有批注文件以前坏过，坏的那份留在这里，读不出它还要哪些图和短片：\n${unreadable.map((f) => `  ${f}`).join('\n')}\n没法列。看过、确定不要它了，把它挪走再来`);
+    const { gone = [] } = readJson(path.join(data.library, 'used-by.json'), {}); // said to be no more (use.mjs); what the copies of its notes name still counts
+    for (const root of readJson(signFile(data), [])) {
+        if (fs.existsSync(path.join(root, 'notes.json'))) books.push(path.join(root, 'notes.json'));
+        if (!fs.existsSync(path.join(root, 'workbench.json')) && !gone.some((r) => path.relative(r, root) === '')) throw new Error(`${root} 也用这个素材库，现在读不到它，不知道它还要哪些，没法列。先把它找回来，或者问用户。用户确定不要了，跑 wb clean --gone <路径> 再来`);
+    }
+    for (const f of books) try { take(f); } catch (err) { throw new Error(`这一份读不出来，不知道它还要哪些，没法列：${err.message}`); }
+    return used;
+}
 export function unused(data, { now = Date.now() } = {}) {
     return step(data, () => {
-        const used = new Set();
-        const take = (file) => { for (const [id, r] of Object.entries(readJson(file).reports || {})) for (const e of r.editions) for (const b of blobsOf(e)) used.add(`${id}/${b}`); };
-        // whatever cannot be read might be the one that needs a file: then there is no list
-        const { copies: books, unreadable } = allBackups(data); // every project's that uses this library
-        if (unreadable.length) throw new Error(`有批注文件以前坏过，坏的那份留在这里，读不出它还要哪些图和短片：\n${unreadable.map((f) => `  ${f}`).join('\n')}\n没法列。看过、确定不要它了，把它挪走再来`);
-        for (const root of readJson(signFile(data), [])) {
-            if (!fs.existsSync(path.join(root, 'workbench.json'))) throw new Error(`${root} 也用这个素材库，现在读不到它，不知道它还要哪些，没法列`);
-            if (fs.existsSync(path.join(root, 'notes.json'))) books.push(path.join(root, 'notes.json'));
-        }
-        for (const f of books) try { take(f); } catch (err) { throw new Error(`这一份读不出来，不知道它还要哪些，没法列：${err.message}`); }
+        const used = usedFiles(data);
         const log = path.join(reportsDir(data), 'unused.json');
         const since = readJson(log, {});
         const next = {};
         const out = [];
-        for (const id of fs.readdirSync(reportsDir(data)).filter((d) => fs.existsSync(path.join(reportsDir(data), d, 'files'))))
-            for (const blob of fs.readdirSync(path.join(reportsDir(data), id, 'files'))) {
+        for (const id of fs.readdirSync(reportsDir(data)).filter((d) => isId(d) && fs.existsSync(path.join(reportsDir(data), d, 'files'))))
+            for (const blob of fs.readdirSync(path.join(reportsDir(data), id, 'files')).filter((f) => BLOB.test(f.replace(/\.\d+\.tmp$/, '')))) {
                 const key = `${id}/${blob}`;
                 if (used.has(key)) continue;
                 next[key] = since[key] ?? now;

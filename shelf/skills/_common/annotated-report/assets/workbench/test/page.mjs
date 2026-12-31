@@ -5,8 +5,11 @@
 //        { boot, cards, parts, pages }         the whole page (app.js), told what the server would say
 //        { from, parts, pages: 'all' }         the same, asking a workbench that runs; reads only
 //   A page named '' is the bare address, with nothing after the #. `write`: { on, note } writes one on what `on` finds there,
-//   as the note layer hands it over; `wrote` is what would have been put down.
-// Prints { pages: [{ at, text, anchors, labels, wrong }], errors, wrote }
+//   as the note layer hands it over; `wrote` is what would have been put down. `box`: how the box it was written in stands
+//   there at that moment, 'fading' or still 'open'. `marks`: notes as they were kept, looked up on every page drawn: is it
+//   on this one, what stands in its place there, and where does a jump to it lead. `jump`: one of them, gone to from the
+//   last page as from the list of notes.
+// Prints { pages: [{ at, text, anchors, labels, navs, lanes, marks, wrong }], errors, wrote, jumped }
 import fs from 'node:fs';
 import { registerHooks } from 'node:module';
 import path from 'node:path';
@@ -18,10 +21,10 @@ const job = JSON.parse(fs.readFileSync(file, 'utf8'));
 // ---- as much of a document as drawing needs ----
 const camel = (s) => s.replace(/-(\w)/g, (_, c) => c.toUpperCase());
 const kebab = (s) => s.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
-const ONE = /([.#]?[\w-]+)|\[([\w-]+)(?:(\^?=)["']?([^\]"']*)["']?)?\]|:is\(([^)]*)\)/g;
+const ONE = /:nth-child\((\d+)\)|([.#]?[\w-]+)|\[([\w-]+)(?:(\^?=)["']?([^\]"']*)["']?)?\]|:is\(([^)]*)\)/g;
 const fits = (e, one) => {
     const parts = [...one.matchAll(ONE)];
-    return parts.length > 0 && parts.every(([, name, attr, op, value]) => attr ? (op ? (op === '=' ? e.getAttribute(attr) === value : (e.getAttribute(attr) || '').startsWith(value)) : e.hasAttribute(attr))
+    return parts.length > 0 && parts.every(([, nth, name, attr, op, value]) => nth ? e.parentElement?.children[nth - 1] === e : attr ? (op ? (op === '=' ? e.getAttribute(attr) === value : (e.getAttribute(attr) || '').startsWith(value)) : e.hasAttribute(attr))
         : name?.[0] === '.' ? e.className.split(/\s+/).includes(name.slice(1)) : name?.[0] === '#' ? e.id === name.slice(1) : e.localName === name);
 };
 class Node {
@@ -53,7 +56,7 @@ class Node {
     hasAttribute(k) { return this.getAttribute(k) !== null; }
     removeAttribute(k) { delete this.attrs[k]; }
     contains(n) { for (; n; n = n.parentElement) if (n === this) return true; return false; }
-    matches(q) { return q.split(',').some((s) => { const [last, ...up] = s.trim().split(/\s+/).reverse(); let e = this; return fits(this, last) && up.every((x) => { do e = e.parentElement; while (e && !fits(e, x)); return e; }); }); }
+    matches(q) { return q.split(',').some((s) => { const [last, ...up] = s.trim().split(/\s+/).reverse(); let [e, next] = [this, false]; return fits(this, last) && up.every((x) => { if (x === '>') return (next = true); do e = e.parentElement; while (e && !next && !fits(e, x)); next = false; return e && fits(e, x); }); }); }
     closest(q) { for (let e = this; e; e = e.parentElement) if (e.matches(q)) return e; return null; }
     querySelectorAll(q) { return this.children.flatMap((c) => [...(c.matches(q) ? [c] : []), ...c.querySelectorAll(q)]); }
     querySelector(q) { return this.querySelectorAll(q)[0] || null; }
@@ -90,10 +93,10 @@ console.error = (...a) => errors.push(a.map(said).join(' '));
 process.on('unhandledRejection', (e) => errors.push(said(e)));
 const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const pages = [];
-let wrote;
+let wrote, jumpedTo;
 const look = (at, root, wrong) => pages.push({
     at, text: root.textContent, wrong: wrong && said(wrong),
-    anchors: root.querySelectorAll('[data-anchor]').map((e) => e.dataset.anchor), labels: root.querySelectorAll('[aria-label]').map((e) => e.getAttribute('aria-label')), hrefs: root.querySelectorAll('a[href]').map((e) => e.getAttribute('href'))
+    anchors: root.querySelectorAll('[data-anchor]').map((e) => e.dataset.anchor), labels: root.querySelectorAll('[aria-label]').map((e) => e.getAttribute('aria-label')), navs: root.querySelectorAll('nav').map((e) => e.textContent), lanes: root.querySelectorAll('[id^="lane-"]').map((e) => e.id.slice(5)), hrefs: root.querySelectorAll('a[href]').map((e) => e.getAttribute('href'))
 });
 const load = (f) => import(pathToFileURL(path.join(dir, f)).href);
 
@@ -131,6 +134,16 @@ if (job.view) {
     location.hash = list[0] && `#/${list[0]}`;
     let wrong;
     await load('app.js').catch((err) => (wrong = err));
+    const jumped = [];
+    const layer = () => { globalThis.__annotate = { repaint() {}, jump: (id) => jumped.push(id) }; document.querySelectorAll('script').at(-1).onload(); };
+    const standing = (n) => {
+        const { here, place, find } = __annotate, was = location.hash, on = here(n);
+        const el = on && n.path ? place?.(n) ?? document.querySelector(n.path) : null;
+        const goes = !on && find(n) ? location.hash : '';
+        location.hash = was;
+        return { here: on, on: el && [el.localName, el.closest('[id]')?.id, el.textContent].join(' '), goes };
+    };
+    if (job.marks && !wrong) layer();
     const all = job.pages === 'all' && !wrong ? [...list, ...(await (await fetch('/api/boot')).json()).cards.map((c) => `card/${c.id}`)] : list;
     for (const at of all) {
         if (at !== list[0]) {
@@ -141,14 +154,29 @@ if (job.view) {
         }
         await wait(at.startsWith('card/') ? 60 : 20); // the project's components come a moment later
         look(at, main, wrong);
+        if (job.marks && !wrong) pages.at(-1).marks = Object.fromEntries(job.marks.map((n) => [n.id, standing(n)]));
+    }
+    if (job.jump) {
+        await wait(150); // what was still on its way from the pages before
+        jumped.length = 0;
+        const gone = __annotate.find(job.marks.find((n) => n.id === job.jump));
+        for (const f of heard.hashchange || []) await f();
+        await wait(150);
+        jumpedTo = { gone, hash: location.hash, asked: [...jumped], ...standing(job.marks.find((n) => n.id === job.jump)) };
     }
     if (job.write) {
-        globalThis.__annotate = { repaint() {} };
-        document.querySelectorAll('script').at(-1).onload();
-        const el = main.querySelector(job.write.on), more = __annotate.about(el), { thing, was } = __annotate.extra(more).read();
-        const notes = (await window.claude.use('db')).collection();
+        layer();
+        const pathOf = new Function('document', 'CSS', `${/const pathOf = \(el\) => \{[\s\S]*?\n {4}\};/.exec(fs.readFileSync(path.join(dir, '..', 'annotate.js'), 'utf8'))[0]}; return pathOf`)(document, CSS);
+        const el = main.querySelector(job.write.on), more = { path: pathOf(el), ...__annotate.about(el) }, { thing, was } = __annotate.extra(more).read();
+        const notes = (await window.claude.use('db')).collection(), typed = Object.assign(new Node('div'), { className: 'ann-panel ann-composer' });
+        if (job.write.box) body.append(typed);
+        if (job.write.box === 'fading') typed.setAttribute('inert', '');
         await notes.doc('note0001').set({ kind: 'e', note: job.write.note, quote: '', loc: more.loc, path: more.path, thing, was, view: __annotate.view() });
-        wrote = { ...sent[0], here: __annotate.here(sent[0]), old: __annotate.here({ ...sent[0], view: '#/now' }), shown: el.textContent.includes(job.write.note) };
+        const shown = () => el.textContent.includes(job.write.note);
+        wrote = { ...sent[0], here: __annotate.here(sent[0]), old: __annotate.here({ ...sent[0], view: '#/now' }), shown: shown() };
+        typed.remove();
+        for (let i = 0; i < 20 && !shown(); i++) await wait(50);
+        wrote.soon = shown();
     }
 }
-process.stdout.write(JSON.stringify({ pages, errors, wrote }), () => process.exit(0));
+process.stdout.write(JSON.stringify({ pages, errors, wrote, jumped: jumpedTo }), () => process.exit(0));

@@ -3,9 +3,9 @@
 // address to whoever handles it.
 import { NOTE, noteId, tooLong } from './line.js';
 import { put } from './parts.js';
-import { h, inline, md, nameOf, orSay, subject } from './text.js';
+import { h, inline, itemOf, md, nameOf, orSay, subject } from './text.js';
 import { colorOf, current, release, viewer } from './model.js';
-import { askView, linked, mount, plainly, sayLine, stepLine, whole } from './overview.js';
+import { askView, composing, linked, mount, placeNow, plainly, sayLine, stepLine, whole } from './overview.js';
 import { isPlaying, moment, player, seekTo, stopAll } from './player.js';
 import { reports } from './report.js';
 import { fromOf, isDrawn, rowOf } from './ways.js';
@@ -175,8 +175,9 @@ const L = () => boot.look;
 const W = () => boot.look.words;
 const toneOf = (state) => L().states.find((s) => s.name === state)?.tone || L().tones.find(([find]) => new RegExp(find).test(state))?.[1] || '';
 const badge = (state) => state && h('span', { class: `state ${toneOf(state)}` }, state);
-const WHEN = { now: ['正在改', 'live'], plan: ['打算改', ''], check: ['改好了，等复验', 'ok'], next: ['', ''] };
-const issue = (k) => h('li', null, h('span', { class: `state ${WHEN[k.when][1]}` }, WHEN[k.when][0] || W().put), h('span', null, k.text, (k.who || k.note) && h('small', null, [k.who && k.when === 'now' ? `${k.who} 在改` : k.who, k.note].filter(Boolean).join(' · '))));
+const WHEN = { now: ['正在改', 'live'], plan: ['打算改', ''], check: ['改好了，等复验', 'ok'], next: ['', ''], leave: ['知道，不改', ''] };
+const kind = (k) => WHEN[k.leave ? 'leave' : k.when] || [k.when, '']; // one from a newer version is called what it calls itself
+const issue = (k) => h('li', null, h('span', { class: `state ${kind(k)[1]}` }, kind(k)[0] || W().put), h('span', null, k.text, (k.who || k.note) && h('small', null, [k.who && k.when === 'now' ? `${k.who} 在改` : k.who, k.note].filter(Boolean).join(' · '))));
 // what is wrong with a card and already known, so nobody has to say it again
 function knownBox(c) {
     const s = boot.cards.find((x) => x.id === c.id);
@@ -204,9 +205,10 @@ function bar(p, name, open) {
             p.parts && h('ul', { class: 'blocks' }, p.parts.map((x) => h('li', { class: picks.block === x.state ? 'on' : '' }, h('b', null, x.name), badge(x.state), x.say && h('small', null, inline(x.say))))),
             h('p', { class: 'dim' }, `每一${p.unit}按走到哪一步给分（${p.counts.filter(([s]) => s !== '没写清').reverse().map(([s, , score]) => `${s} ${score}`).join('、')}），取平均；没验过的最多算 ${p.counts[1][2]}。活有大有小，只是个大概。${p.moved?.at > 0 ? `上次变动：${stamp(p.moved.at)}${p.moved.from >= 0 && p.moved.from !== p.percent ? `，从 ${p.moved.from}% 变的` : ''}。` : ''}`)));
 }
+const roundName = (r) => r.label || r.name; // with the line it is about, where two of them go by the same meeting
 // every figure there is, by its name: how to draw it, under a name of one's own
 const figures = () => new Map([
-    ...boot.rounds.flatMap((r) => (r.progress ? [[r.name, (name) => bar(r.progress, name, (s) => ((picks.state = s), go('rounds', r.id)))]] : [])),
+    ...boot.rounds.flatMap((r) => (r.progress ? [[r.name, (name) => bar(r.progress, name === r.name ? roundName(r) : name, (s) => ((picks.state = s), go('rounds', r.id)))]] : [])),
     ...(boot.tracks || []).map((t) => [t.name, (name) => bar(t, name, (s) => ((picks.track = true), (picks.block = s), draw(true)))])
 ]);
 const bars = (list = [...figures()]) => list.length > 0 && h('section', { class: 'bars' }, list.map(([name, draw]) => draw(name)));
@@ -385,7 +387,7 @@ function nowPage(tab = 'made') {
     return [
         h('div', { class: 'row bar' }, h('h1', null, L().names.now), h('span', null, [n.lines?.length && `${n.lines.length} 条线`, team.length && headcount(team), asks.length && `${asks.length} 件事等你`].filter(Boolean).join('，')), teller()),
         n.unread && h('div', { class: 'box lag', role: 'status' }, h('b', null, `这次没读到谁在做什么，下面是 ${hour(n.unread)} 的样子`), h('p', null, '不等于没人在做。过一会儿会自己再读；一直这样，告诉工作台负责人。')),
-        n.room && h('div', { class: 'box lag', role: 'status' }, h('b', null, '素材快放不下了'), h('p', null, `${n.room}。这一版的工作台只能列出没人用的素材，还不能删。跟 agent 说一声，把上限调大，或者先把硬盘腾一腾。`)),
+        n.room && h('div', { class: 'box lag', role: 'status' }, h('b', null, '素材快放不下了'), h('p', null, `${n.room}。跟 agent 说一声：列出没人用的给你挑，你点了头的先挪进回收处；或者把上限调大，把硬盘腾一腾。`)),
         asks.length > 0 && h('section', { class: 'box', 'data-anchor': '现在/等你' }, h('h2', null, '等你'), h('ul', { class: 'about' }, asks.map(([title, who, note]) => h('li', null, inline(note || title), h('small', null, `（${who}${note ? `，${title}` : ''}）`))))),
         bars([...figures()].filter(([name]) => !claimed.has(name))),
         everyone(),
@@ -415,7 +417,11 @@ const lineNames = () => [...new Set(boot.cards.map((c) => c.repo))];
 const lineNow = () => (lineNames().includes(picks.line) ? picks.line : lineNames()[0]);
 const ofLine = () => boot.cards.filter((c) => c.repo === lineNow());
 const lines = () => lineNames().length > 1 && tabs(lineNames().map((n) => [n, n, boot.cards.filter((c) => c.repo === n).length]), lineNow(), (n) => ((picks.line = n), (picks.group = ''), draw(true)), '哪一版的');
-const cardTile = (c) => h('a', { class: 'tile', href: link('card', c.id), 'data-anchor': c.name }, h('span', { class: 'cover' }, pic(c.cover, c.name)), badge(c.state), h('b', null, c.name), c.known.length > 0 && h('small', null, `已知 ${c.known.length} 处问题${c.known.some((k) => k.when === 'now') ? '，有的正在改' : ''}`), (c.late || c.old) && h('small', { class: 'unread' }, c.late ? '登记表后来改过，还没跟上' : '立体模型不是最新的'), c.made && h('span', { class: 'made' }, c.made), h('small', null, c.brief), c.hands?.length > 0 && !(L().made === false && c.hands.every(([, k]) => !boot.crew[k]?.model)) && h('small', { class: 'by', title: c.hands.map(([did, k]) => `${did}：${boot.crew[k]?.who || NONE} ${gearName(boot.crew[k])}`).join('\n') }, gearsOf(c.hands)));
+const countKnown = (list) => {
+    const left = list.filter((k) => k.leave).length;
+    return `已知 ${list.length} 处问题${list.some((k) => k.when === 'now') ? '，有的正在改' : ''}${left ? (left === list.length ? '，都不改' : `，其中 ${left} 处不改`) : ''}`;
+};
+const cardTile = (c) => h('a', { class: 'tile', href: link('card', c.id), 'data-anchor': c.name }, h('span', { class: 'cover' }, pic(c.cover, c.name)), badge(c.state), h('b', null, c.name), c.known.length > 0 && h('small', null, countKnown(c.known)), (c.late || c.old) && h('small', { class: 'unread' }, c.late ? '登记表后来改过，还没跟上' : '立体模型不是最新的'), c.made && h('span', { class: 'made' }, c.made), h('small', null, c.brief), c.hands?.length > 0 && !(L().made === false && c.hands.every(([, k]) => !boot.crew[k]?.model)) && h('small', { class: 'by', title: c.hands.map(([did, k]) => `${did}：${boot.crew[k]?.who || NONE} ${gearName(boot.crew[k])}`).join('\n') }, gearsOf(c.hands)));
 const tileOf = (c) => orSay(c, boot.overview?.refs, () => [cardTile(c)]);
 function notesList() {
     const whole = h('div', { class: 'row' }, h('button', { onclick: () => window.__annotate?.note() }, '写一条整体的话'));
@@ -528,7 +534,7 @@ function cardPage(id, slot, a, b) {
     const render = { concept, versions, model, layers, prompts, motions, effects, pitches, records }[slot];
     return [
         h('div', { class: 'head', 'data-anchor': c.name },
-            h('div', null, h('div', { class: 'row' }, h('h1', null, c.name), badge(boot.cards.find((x) => x.id === c.id)?.state), c.pitches?.length && !c.versions?.length ? L().approve && h('small', { class: 'dim' }, '几版放在一起比的卡，不在这里认可。看中哪一版，它有自己的卡就点进去，没有就在那一版上写一句') : approveButton(c)), c.made && h('p', { class: 'how', 'data-anchor': `${c.name}/怎么做的` }, h('b', { class: 'made' }, c.made.kind), c.made.line, c.model && slot !== 'model' && h('a', { href: link('card', id, 'model') }, '看模型和网格 →')), h('p', { class: 'dim' }, c.brief), now?.hands && h('div', { class: 'whose-card', 'data-anchor': `${c.name}/谁做的` }, h('small', null, c.hands ? '这张卡' : `最新一版「${now.name}」`), handList(now.hands)), c.notes?.length > 0 && h('details', { class: 'about' }, h('summary', null, `你提过的相关意见 ${c.notes.length} 条`), h('ul', null, c.notes.map((n) => h('li', null, h('a', { href: noteLink(n) }, `${n} ${noteTitle(n)}`)))))),
+            h('div', null, h('div', { class: 'row' }, h('h1', null, c.name), badge(boot.cards.find((x) => x.id === c.id)?.state), c.pitches?.length && !c.versions?.length ? L().approve && h('small', { class: 'dim' }, '几版放在一起比的卡，不在这里认可。看中哪一版，它有自己的卡就点进去，没有就在那一版上写一句') : approveButton(c)), c.made && h('p', { class: 'how', 'data-anchor': `${c.name}/怎么做的` }, h('b', { class: 'made' }, c.made.kind), c.made.line, c.model && slot !== 'model' && h('a', { href: link('card', id, 'model') }, '看模型和网格 →')), h('p', { class: 'dim' }, c.brief), now?.hands && h('div', { class: 'whose-card', 'data-anchor': `${c.name}/谁做的` }, h('small', null, c.hands ? '这张卡' : `最新一版「${now.name}」`), handList(now.hands)), c.notes?.length > 0 && h('details', { class: 'about' }, h('summary', null, `你提过的相关意见 ${c.notes.length} 条`), h('ul', null, c.notes.map((n) => h('li', null, h('a', { href: noteLink(c, n) }, `${n} ${noteAt(c, n)?.item.title || ''}`)))))),
             variants.length > 0 && slot !== 'model' && h('div', { class: 'variants' }, h('small', null, `拆开看${c.variants.label}`), tabs(variants.map((v) => [v.id, v.name]), slot === 'layers' ? a || c.open || variants[0].id : '', (v) => go('card', id, 'layers', v), c.variants.label))),
         lagBox(c, data),
         knownBox(c),
@@ -541,10 +547,11 @@ function cardPage(id, slot, a, b) {
 const lagBox = (c, { late = [], old = [] }) => (late.length || old.length) && h('div', { class: 'box lag', 'data-anchor': `${c.name}/还没跟上` },
     late.map((d) => h('p', null, h('b', null, `登记表里「${d.name}」后来改过，这张还没跟上。`), d.issue && `那边现在写的已知问题：${d.issue}`)),
     old.length > 0 && h('p', null, h('b', null, `「${L().slots.model}」那一格转着看的还是以前收的一版。`), `项目里的 ${old.map((f) => f.split('/').at(-1)).join('、')} 后来改过，图和说明不受影响。`));
-const noteTitle = (n) => boot.rounds.flatMap((r) => r.items).find((i) => i.id === n)?.title || '';
-const noteLink = (n) => {
-    const r = boot.rounds.find((x) => x.items.some((i) => i.id === n));
-    return r ? link('rounds', r.id, n) : link('rounds');
+// which item a card means by a number: that of its own line, where two of them go by the same ones
+const noteAt = (c, n) => itemOf(boot.rounds, n, boot.cards.find((x) => x.id === c.id)?.repo);
+const noteLink = (c, n) => {
+    const at = noteAt(c, n);
+    return at ? link('rounds', at.round.id, n) : link('rounds');
 };
 // what it is made of, one way after another. The project says it has this; what is written the old way is shown as it is.
 function wayTable(c) {
@@ -756,7 +763,7 @@ const records = (c) => h('ul', { class: 'list' }, c.records.map((r) => h('li', {
 
 // ---- 迭代 ----
 function roundsPage(id, item) {
-    const pick = (now) => tabs([...boot.rounds.map((x) => [x.id, x.name, x.items.length]), ['mine', '我新写的', boot.notes.length]], now, (x) => go('rounds', x), '哪一期');
+    const pick = (now) => tabs([...boot.rounds.map((x) => [x.id, roundName(x), x.items.length]), ['mine', '我新写的', boot.notes.length]], now, (x) => go('rounds', x), '哪一期');
     if (id === 'mine') return [h('div', { class: 'row bar' }, h('h1', null, L().names.rounds), pick('mine')), h('p', null, `在工作台上写的批注，和「${L().names.now} › 我的批注」是同一批。`), notesList()];
     const r = boot.rounds.find((x) => x.id === id) || boot.rounds[0];
     if (!r) return [h('h1', null, L().names.rounds), empty('没有会议记录')];
@@ -765,7 +772,7 @@ function roundsPage(id, item) {
     const list = r.items.filter((i) => now === '全部' || i.state === now);
     const it = r.items.find((i) => i.id === item);
     const at = it && `迭代/${r.name}/${it.id}`;
-    const near = it ? boot.cards.filter((c) => c.notes.includes(it.id)) : [];
+    const near = it ? boot.cards.filter((c) => c.notes.includes(it.id) && noteAt(c, it.id)?.round === r) : [];
     return [
         h('div', { class: 'row bar' }, h('h1', null, L().names.rounds), pick(r.id)),
         r.about && h('p', null, r.about),
@@ -1186,7 +1193,7 @@ async function reload() {
     if (!catchUp()) header(), marks(), ageing();
 }
 // the page as it is now, unless something plays, or somebody writes on it; then at the next look
-const writing = () => !!document.querySelector('.ann-composer, .ann-item .ann-ta');
+const writing = () => composing('.ann-composer, .ann-item .ann-ta');
 const catchUp = () => content() !== drawn && !isPlaying() && !(route.page === 'play' && route.args[0]) && !writing() && (draw(true), true);
 // how the workbench itself is: being read again, stopped, or another version than the one this page came from
 const look = async () => {
@@ -1272,10 +1279,19 @@ const pinned = (timed) => {
         return link('card', id, slot, (a || card[slot][0].name).split('@')[0] + (at ? `@${at.s.toFixed(2)}` : ''));
     }
     const layer = card && slot === 'layers' && b && !b.includes('@') && card.layers.sets[a]?.find((l) => l.name === b);
+    if (route.page === 'now') return link('now', id || 'made');
     return layer ? link('card', id, slot, a, `${b}@${layer.versions.length}`) : location.hash.length > 2 ? location.hash : link(route.page, ...route.args);
 };
-// Notes from before that was so: written there on a thing of the overview, and put down under 「现在」
-const viewOf = (n) => (n.thing && n.view === '#/now' ? link('overview') : n.view);
+// Before that was so, what was written there was put down under 「现在」, whichever page the first one was. A thing tells
+// that it was the overview, and so does a place there. A message about the page as a whole has neither: it goes to the first
+// page, where nearly all of them were written. What is written on 「现在」 today has the list it shows in its address
+const viewOf = (n) => {
+    const all = entries();
+    const bar = n.view === '#/overview' && n.loc?.startsWith('进度/') && all.includes('now'); // they stood on both pages
+    if (n.view !== '#/now' && !bar) return n.view;
+    const at = bar ? 'now' : n.thing ? 'overview' : !n.path || !all.includes('now') ? all[0] : boot.overview && n.loc !== L().names.now && placeNow(n.path) ? 'overview' : 'now';
+    return at === 'now' ? link('now', 'made') : link(at);
+};
 const clipOf = (view) => /\/(?:motions|effects)\/[^@]*@([\d.]+)$/.exec(view)?.[1];
 const same = (view) => {
     const v = decodeURIComponent(view);
@@ -1284,7 +1300,7 @@ const same = (view) => {
 // what a note on `el` says about its place: the full address, the moment when a clip stands still, and that frame
 const about = (el, words) => {
     const whole = route.page === 'overview' && over?.about(el);
-    if (whole) return { ...whole, ...(words ? {} : { quote: '' }) };
+    if (whole) return { ...whole, ...(words || !whole.thing ? {} : { quote: '' }) };
     const box = el.closest('[data-anchor]');
     if (!box) return {};
     const at = box.closest('.slot') && moment();
@@ -1398,6 +1414,7 @@ script.onload = () => {
     // the number a thing has now: two of them were found to be one, or it was given another
     window.__annotate.today = (id) => { const to = boot.overview?.moved || {}; for (let i = 0; to[id] && i < 9; i++) id = to[id]; return id; };
     window.__annotate.here = (n) => !n.view || same(viewOf(n));
+    window.__annotate.place = (n) => (route.page === 'overview' ? over?.place(n) : undefined);
     window.__annotate.find = (n) => {
         if (!n.view || same(viewOf(n))) {
             const s = n.view && clipOf(decodeURIComponent(n.view));

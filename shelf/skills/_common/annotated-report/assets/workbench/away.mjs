@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { inlineAnnotate, plainTemplates, topOf, withLayer } from '../inline.mjs';
-import { TYPES, asScript, bringNote, changeNotes, listWriter, readJson, writeJson } from './lib.mjs';
+import { TYPES, asScript, bringNote, changeNotes, listWriter, readJson, remove, writeJson } from './lib.mjs';
 import { blobPath, current, oldDir, reportsOf, takeIn } from './editions.mjs';
 import { NOTE, noteFrom } from './line.js';
 
@@ -48,7 +48,7 @@ export function takeAlong(data, id) {
     // always the same place: the newest is the one to send, and sent again from there it keeps its address
     const [single, folder] = [path.join(dirOf(data), `报告-${id}.html`), path.join(dirOf(data), `报告-${id}`)];
     const out = pages.map((p) => [apart ? path.join(folder, p.name) : single, stands(p)]);
-    for (const old of [single, folder]) fs.rmSync(old, { recursive: true, force: true });
+    for (const old of [single, folder]) remove(old);
     for (const [file, page] of out) (fs.mkdirSync(path.dirname(file), { recursive: true }), fs.writeFileSync(file, page));
     if (apart) for (const blob of new Set(used)) (fs.mkdirSync(path.join(folder, 'f'), { recursive: true }), fs.copyFileSync(blobPath(data, id, blob), path.join(folder, 'f', blob)));
     writeJson(recordOf(data, id, code), { report: id, n: now.n, updated: now.updated, page: e.page, at: at.toISOString() });

@@ -624,7 +624,7 @@ if (process.argv[1] && real(process.argv[1]) === real(fileURLToPath(import.meta.
         const to = path.join(path.dirname(path.resolve(files[1])), options.media, as);
         fs.mkdirSync(path.dirname(to), { recursive: true });
         if (fs.existsSync(file)) fs.copyFileSync(file, to);
-        else fs.rmSync(to, { force: true }); // not the one from last time either
+        else if (fs.existsSync(to)) fs.unlinkSync(to); // not the one from last time either
     }
     const summary = { page: path.resolve(files[1]), bytes: Buffer.byteLength(html), contents: report.entries };
     if (pages.length) summary.attached = pages.map((p) => p.as);
