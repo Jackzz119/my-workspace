@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>调试面板的例子</title>
+<style>
+  body { margin:0; min-height:100vh; display:grid; place-content:center; justify-items:center; gap:16px; font:16px system-ui, sans-serif; background:#f4f4f6; color:#222 }
+  #grid { display:grid; grid-template-columns:repeat(5, 52px); gap:6px }
+  #grid span { display:grid; place-items:center; height:52px; border-radius:8px; background:#fff; font-size:28px }
+  button { padding:10px 20px; font:inherit }
+  [data-page] { display:none }
+  body[data-at=start] [data-page=start], body[data-at=pick] [data-page=pick], body[data-at=settle] [data-page=settle] { display:block }
+</style>
+<div>余额 <b id="balance"></b> · 赢分 <b id="won"></b></div>
+<div id="grid"></div>
+<div id="say">　</div>
+<button id="spin">开转</button>
+<div data-page="start"><button id="start">开始</button></div>
+<div data-page="pick">选一样：<button data-mode="many">8 次，1 倍</button> <button data-mode="big">4 次，2 倍</button></div>
+<div data-page="settle"><button id="collect">收钱</button></div>
+<script type="module" src="./example.ts"></script>
+</html>

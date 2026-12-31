@@ -1,10 +1,10 @@
 # 落在 HG-Engine 上
 
-原型用 HG-Engine（jackzz119/h5-game-engine，基于 PixiJS）做画面时读。技能本身不绑引擎；这里只讲原型的各部分在引擎里对应什么、哪些硬约束会卡住原型。引擎用法以 `engine/docs/` 为准，这里只放指针。
+原型用 HG-Engine（基于 PixiJS 的 H5 游戏引擎）做画面时读。技能本身不绑引擎；这里只讲原型的各部分在引擎里对应什么、哪些硬约束会卡住原型。引擎用法以 `engine/docs/` 为准，这里只放指针。
 
 ## 先守住的硬约束
 
-来自 `hg-engine-protocol` 技能（原仓库根 CLAUDE.md），原型一样要守；全文以那份为准：
+来自 `hg-engine-protocol` 技能，原型一样要守；全文以那份为准：
 
 - **显存上限 400MB**：超过就崩溃重启。纹理、帧动画图集、粒子查找表、离屏渲染目标、后处理的乒乓渲染目标都算。art 和 stage 谁先开工谁在 `ART.md` 起一张显存预算表，另一个接着补。
 - **默认 WebGL 1**：效果先按 WebGL 1 能跑来做；确实需要时可以在初始化时显式切到 WebGL 2，写明理由和退路。不要切到 webgpu：自定义 shader、后处理、GPU 粒子在那里都用不了。
@@ -26,10 +26,10 @@
 | 金额、倍数、多语文字 | 文本节点与自适应 | `engine/docs/text.md` |
 | 输入、点击、长按 | 输入系统与交互节点 | `engine/docs/input.md` |
 | 音效分层 | 原型用 `AudioManager` 就够；要混音器得自己建、绑频道、每帧 `process()`，缺一样就没声 | `engine/audio/`（暂无独立文档，读源码头部） |
-| 骨骼动画 | 依赖里有 Spine 运行时；发布前要确认公司有 Spine 编辑器授权，没有就别用 | `engine/asset/SpineAdapter.ts` |
+| 骨骼动画 | 依赖里有 Spine 运行时；发布前要确认有 Spine 编辑器授权，没有就别用 | `engine/asset/SpineAdapter.ts` |
 | 帧动画 | `AnimatedSpriteNode` | `engine/anim/frameAnim/` |
 
-仓库里的 `demo-fishing/` 是在引擎上搭一个完整小游戏的现成样例，可以参考它怎么组织场景和资源，别照抄它的构建配置（别名指向 `dist/`，自带的 pixi 版本和引擎也不同）。
+引擎仓库里带着的完整小游戏样例，可以参考它怎么组织场景和资源，别照抄它的构建配置（别名指向 `dist/`，自带的 pixi 版本和引擎也不同）。
 
 ## 落在引擎上的经验
 
