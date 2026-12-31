@@ -5,6 +5,7 @@
 //   names     what each page is called         words, slots   what stands on buttons and over the parts of a card
 //   states    how far a card can be: { id, name, tone }, id = name when there is none; `states` in the settings renames
 //             them or changes their tone, by id           byHand   the ones a command may write
+//   over      of those, the ones only somebody can tell, whatever the record says: they stand until written anew
 //   made      false: a card may leave out how the thing was made
 //   stateOf   which one a card is at           final   on these a note is for the next round unless the reader says so
 //   tones     the colour of any other word: [pattern, tone], the first that fits
@@ -26,6 +27,7 @@ export function presetOf(config = {}) {
     return {
         ...P, pages: pages.filter((p) => P.names[p]), states, wrong, byHand,
         // what may be written on a card: the name or the id; what is kept is the id
+        stays: (card) => (P.over?.includes(card.state) ? nameOf(card.state) : ''),
         read: (word) => states.find((s) => P.byHand.includes(s.id) && (s.id === word || s.name === word))?.id,
         stateOf: (card, facts) => P.stateOf(card, { ...facts, states })
     };

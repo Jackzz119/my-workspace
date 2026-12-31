@@ -13,7 +13,7 @@ import { collect, nowId, readDecisions, shut, snapshot } from './overview.mjs';
 import { bringBack, takeAlong } from './away.mjs';
 import { inkOf, readLists } from './pasted.js';
 import { current, isId as isReport, reportsOf, turn, update } from './editions.mjs';
-import { LAST, byHand, comeBack, deleteOut, groups, howLong, howSoon, inRecycle, letGo, listUnused, moveOut, noteIdle, room, sayAlone, sayGone, signBuild, signIn, strangers, total, whence } from './use.mjs';
+import { LAST, byHand, comeBack, dayHere, deleteOut, groups, howLong, howSoon, inRecycle, letGo, listUnused, moveOut, noteIdle, room, sayAlone, sayGone, signBuild, signIn, stillIn, strangers, toDelete, total, whence } from './use.mjs';
 import { keepShell, keptShells, shellDir, shellId, shellsIn } from './shells.mjs';
 import { answered, hash, holding, underway } from './merge.mjs';
 import { nameOf } from './text.js';
@@ -72,7 +72,9 @@ const HELP = `工作台的命令。--data 指项目的数据目录，不写就�
   clean <清单号> <编号…> --yes            用户看过清单、逐个点了头的才写（1 4 7，一个一个写）：挪进回收处，30 天里随时放得回来
   clean --back                            回收处里有什么，各要再放几天
   clean <回收编号…> --back                放回原处；写清单号，就把那一份里挪走的都放回来
-  clean <回收编号…> --delete              真的删掉，删了找不回来。只收放满 30 天、用户又逐个点过头的
+  clean <回收编号…> --delete              先跑这一句：列出这几样哪天放进来的，拿给用户看，再问用户今天几号；什么也不删
+  clean <回收编号…> --delete --today 日期 真的删掉，删了找不回来。只收放满 30 天、用户又逐个点过头的；日期写用户说的（2026-01-31），和这台电脑的对不上就不删
+  clean --today 日期                      它说这台电脑的时钟多半慢了、可是时钟没有错的时候：先问用户今天几号，日期写用户说的
   clean --alone                           素材库里有没写来处的东西（旧版工作台收的就这样），用户说了没有别的项目在用，才跑
   clean --gone <路径>                     也用这个素材库的另一个项目已经不要了、读不到，它会拦着不让列；用户确定了才跑
   keep --drop <编号…>                     特意留下的这几样不用留了，以后没人用就会列出来
@@ -931,7 +933,14 @@ function addIn(data, name, kind) {
     } else (card[KINDS[kind]] ||= []).push(item);
     writeJson(data.cardFile(card.id), card);
     console.log(`记下了：${where}${opts.part ? '' : ` · ${item.name}`}`);
+    if (['version', 'pitch'].includes(kind)) stillOver(data, card);
     lengths(words);
+}
+// what was written by hand of a card that is over with stands, whatever is added to it: said to whoever works on it again
+function stillOver(data, card) {
+    const look = presetOf(data.config);
+    const over = look.stays(card);
+    if (over) console.log(`提醒：「${card.name}」的状态写着「${over}」，页面上一直是它。又动手做了，就把状态改过来：wb card ${card.name} --state <${look.byHand.filter((w) => !look.stays({ state: look.read(w) })).join('|')}>`);
 }
 const setKnown = (data, name) => data.one(() => knownIn(data, name));
 function knownIn(data, name) {
@@ -946,6 +955,7 @@ function knownIn(data, name) {
         const one = { text: opts.text, ...(opts.when === 'leave' ? { when: 'plan', leave: true } : { when: opts.when }), ...Object.fromEntries(['who', 'note', 'part'].filter((k) => opts[k]).map((k) => [k, opts[k]])), since: today() };
         list.push(one);
         if (kindOf(one) !== opts.when) console.log(`注意：这句话写的是不改，页面上会显示成「${STANDS[kindOf(one)]}」。还是要改的，去掉这一条，换个说法再写`);
+        if (opts.when === 'now') stillOver(data, card);
         lengths([opts.text]);
     } else return console.log(list.map((k, i) => `${i + 1}. [${STANDS[kindOf(k)] || k.when}] ${k.text}${k.who ? `（${k.who}）` : ''}`).join('\n') || '没有写过');
     writeJson(data.cardFile(card.id), card);
@@ -1143,6 +1153,7 @@ function reportNext(data, id, from) {
 // ---- what nobody uses any more: listed; into the recycle place and back; and only then deleted ----
 const FEW = 30;
 const inShort = (x) => `${x.kind}  ${x.name}  ${total([x])}`;
+const inBin = (b) => `  ${[howSoon(b), stillIn(b), b.left === false && LAST].filter(Boolean).join('。')}`;
 const binned = (list, more = () => '') => list.map((x) => `  ${x.code}  ${inShort(x)}${more(x)}`).join('\n');
 const stayed = (list) => list.length && console.log(`没动：\n${list.map((x) => `  ${x.n || x.code}  ${x.name}：${x.why}`).join('\n')}`);
 // Written out one by one: a stretch of numbers, or 「all」, is not what somebody has looked at and agreed to
@@ -1158,7 +1169,7 @@ function clean(data) {
     const which = args.flatMap((x) => x.split(/[,，、]/)).filter(Boolean);
     if (opts.yes) {
         if (!which.length) fail('写明是哪份清单、哪几个编号：wb clean <清单号> <编号…> --yes。还没有清单，先跑 wb clean 列一份给用户看。什么也没动');
-        const { gone, left } = moveOut(data, which[0], each(which.slice(1), /^\d+$/));
+        const { gone, left } = moveOut(data, which[0], each(which.slice(1), /^\d+$/), { today: opts.today });
         if (gone.length) console.log(`挪进回收处 ${gone.length} 样，${total(gone)}：\n${binned(gone)}\n30 天里随时放得回来：wb clean <回收编号…> --back。满 30 天、用户再逐个点头，才能真删；真删了找不回来`);
         stayed(left);
         if (!gone.length) process.exitCode = 1;
@@ -1173,25 +1184,35 @@ function clean(data) {
     }
     if (opts.back) {
         const { bins, unread } = inRecycle(data.library);
-        console.log(bins.length ? `回收处里有 ${bins.length} 样，${total(bins)}：\n${binned(bins, (b) => `  ${howSoon(b)}${b.left === false ? `。${LAST}` : ''}`)}\n放回原处：wb clean <回收编号…> --back` : '回收处是空的');
+        console.log(bins.length ? `回收处里有 ${bins.length} 样，${total(bins)}：\n${binned(bins, inBin)}\n放回原处：wb clean <回收编号…> --back` : '回收处是空的');
         if (unread.length) console.log(`回收处里还有 ${unread.length} 个看不懂的文件夹，没有动：${unread.join('、')}`);
         return;
     }
+    if (opts.delete && !opts.today) {
+        const list = toDelete(data.library, each(which, /^[0-9a-f]{6}-\d+$/));
+        const ripe = list.filter((b) => !b.days);
+        console.log(`什么也没删。这 ${list.length} 样在回收处，${total(list)}：\n${binned(list, inBin)}`);
+        console.log(ripe.length ? `放了多久是照这台电脑的时钟算的，它说今天是 ${dayHere()}，时钟错了就会提早删。把上面的日子给用户看，问用户今天几号（不要替用户说，也不要照抄这台电脑的），再跑：wb clean ${ripe.map((b) => b.code).join(' ')} --delete --today <用户说的日期>。删了找不回来` : '都没放满，现在一样也不能删');
+        process.exitCode = 1;
+        return;
+    }
     if (opts.delete) {
-        const { gone, left } = deleteOut(data, each(which, /^[0-9a-f]{6}-\d+$/));
+        const { gone, left } = deleteOut(data, each(which, /^[0-9a-f]{6}-\d+$/), { today: opts.today });
         if (gone.length) console.log(`真的删掉了 ${gone.length} 样，腾出 ${total(gone)}，找不回来了：\n${binned(gone)}`);
         stayed(left);
         if (!gone.length) process.exitCode = 1;
         return;
     }
     if (which.length) fail('要把清单上的挪进回收处，后面加 --yes；放回来加 --back；真删加 --delete。只想列清单，就只写 wb clean。什么也没动');
-    const got = listUnused(data);
+    const got = listUnused(data, { today: opts.today });
     const { go, soon, stay } = got;
+    if (got.late) console.log(`先看这一句：${got.late}。先把时钟调对；时钟没有错，就问用户今天几号，再跑 wb clean --today <年-月-日>`);
     if (got.odd.n) console.log(`先看这一句：${strangers(got.odd, got.who)}。先问用户，用户说没有，跑 wb clean --alone。说清楚以前一样也不能清`);
     for (const b of got.back) console.log(`从回收处放回来了：${b.name}，又有人在用（${b.where}）`);
     for (const s of got.wrong) console.log(`回收处里有一样没理顺：${s}`);
-    console.log(`看过这些地方：${got.looked.join('；')}；加上批注和它的备份、报告、回放`);
-    for (const x of go.slice(0, go.length > FEW ? 10 : FEW)) console.log(`没人用  ${x.n}. ${x.kind}  ${x.name}  ${total([x])}  ${[howLong(x, got), whence(x), x.left === false && LAST].filter(Boolean).join('，')}  ${x.key}`);
+    console.log(`看过这些地方：${got.looked.join('；')}；加上批注和它的备份、报告、回放。照这台电脑的时钟，今天是 ${dayHere()}`);
+    if (got.kept.length) console.log(`满 7 天没人动、可是还算在用的旧分支：${got.kept.slice(0, 5).join('、')}${got.kept.length > 5 ? ` 等 ${got.kept.length} 条` : ''}。用户说不要了，把分支和它的工作区删掉，它提到的才不再算`);
+    for (const x of go.slice(0, go.length > FEW ? 10 : FEW)) console.log(`没人用  ${x.n}. ${x.kind}  ${x.name}  ${total([x])}  ${[howLong(x, got), whence(x), stillIn(x), x.left === false && LAST].filter(Boolean).join('，')}  ${x.key}`);
     if (go.length > FEW) console.log('（上面是最大的 10 样，全部在清单里）');
     const what = (list) => `${list.length} 样，${total(list)}（${groups(list).map(([kind, l]) => `${kind} ${l.length}`).join('，')}）`;
     console.log(`没人用满 7 天的：${go.length ? what(go) : '没有'}`);
@@ -1637,7 +1658,7 @@ else {
         if (['card', 'add', 'known', 'hand', 'verdict', 'demo', 'keep', 'size', 'who', 'check', 'rows', 'archive', 'home', 'version', 'pin', 'upgrade'].includes(command)) data.home = shared || undefined;
         else if (shared) {
             console.log(`用的是 ${shared} 那一份：批注记在那里`);
-            data = openData(shared);
+            data = Object.assign(openData(shared), { here: data.root }); // somebody is at work in this one too
         }
     } catch (err) {
         if (command !== 'home') fail(err.message);

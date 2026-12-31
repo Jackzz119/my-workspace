@@ -64,6 +64,10 @@ const thing = (p, id) => view(p).things.find((t) => t.id === id);
 const decided = (p, id) => { const all = fs.existsSync(p.notes) ? read(p.notes) : { notes: [] }; const mark = thing(p, id).ask.mark; (all.decisions ||= []).push({ thing: id, mark, choice: 'yes', label: '可以', at: new Date().toISOString(), saw: { title: `事 ${id}`, question: '可以吗', show: ask.show } }); write(p.notes, all); return mark; };
 // the number of the list `wb clean` made; and all that lies in a folder, name by name and byte by byte
 const listOf = (r) => /cleanup[\\/]([0-9a-f]{6})\.html/.exec(r.out)?.[1];
+// the day, as the reader says it: without it nothing is deleted
+const DAY = ['--today', new Date().toLocaleDateString('sv')];
+// a computer whose clock is so many days wrong; null: right again
+const clock = (p, days) => { if (days === null) return delete p.env.NODE_OPTIONS; const f = path.join(p.root, `时钟${days}.mjs`); write(f, `const D = Date, off = ${days} * 864e5; globalThis.Date = class extends D { constructor(...a) { a.length ? super(...a) : super(D.now() + off); } static now() { return D.now() + off; } };`); p.env.NODE_OPTIONS = `--import=${pathToFileURL(f).href}`; };
 const treeOf = (dir) => fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => path.join(e.parentPath, e.name)).sort().map((f) => `${f} ${createHash('sha256').update(fs.readFileSync(f)).digest('hex')}`).join('\n');
 // what lies in a project's library: put there as it would lie, with its line in the index, and nobody using it for nine days
 const stock = (p) => {
@@ -84,6 +88,24 @@ const stock = (p) => {
     const older = (code, days) => { const f = lib('recycle', code, 'what.json'); if (fs.existsSync(f)) write(f, { ...read(f), at: read(f).at - days * 864e5 }); };
     const lying = () => (fs.existsSync(lib('recycle')) ? fs.readdirSync(lib('recycle')).sort() : []);
     return { lib, index, idle, spots, sign, add, there, age, onList, card, goods, at, older, lying };
+};
+// its repository: cards that stood on the trunk until something new took the place of their picture (`once`: `keep` is told
+// where), or on a branch of their own (`apart`)
+const history = (p, card) => {
+    const git = (args, more = {}) => { const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd: p.root, encoding: 'utf8', ...more }); if (r.status) throw new Error(`git ${args.join(' ')}：${r.stderr}`); return r.stdout.trim(); };
+    const trunk = git(['rev-parse', '--abbrev-ref', 'HEAD']); const n = count; const side = (name) => path.join(top, `${name}${n}`); const file = (id) => `ai/workbench/cards/${id}.json`;
+    const put = (id, key, { cwd = p.root, say = id, ...more } = {}) => { card(path.join(cwd, 'ai/workbench'), id, { cover: key, ...more }); git(['add', '-f', file(id)], { cwd }); git(['commit', '-qm', say], { cwd }); return key; };
+    let fresh = 0; const swap = (id, cwd) => put(id, `${String(++fresh).padStart(16, '0')}.png`, { cwd });
+    const drop = (id, cwd = p.root) => { git(['rm', '-qf', file(id)], { cwd }); git(['commit', '-qm', `-${id}`], { cwd }); };
+    const once = (id, key, keep = () => {}) => { put(id, key); keep(git(['rev-parse', 'HEAD'])); swap(id); };
+    const apart = (id, key) => { git(['checkout', '-q', '-b', id]); put(id, key); git(['checkout', '-q', trunk]); };
+    return { git, trunk, side, file, put, drop, swap, once, apart };
+};
+// what the code itself says is in use, as if ten days had passed: 算 counts, 旧 only an old branch names it, 无 nobody does
+const asking = async () => {
+    const it = (f) => import(pathToFileURL(path.join(ASSETS, 'workbench', f)).href); const [{ inUse, signIn }, { openData, setHome }] = [await it('use.mjs'), await it('lib.mjs')];
+    const look = (root, more = {}) => inUse(Object.assign(openData(root), more), { now: Date.now() + 10 * 864e5 }); const how = (u, x, kind = 'named') => ((x = kind === 'named' ? x.slice(0, 16) : x), u[kind].has(x) ? '算' : u.old[kind].has(x) ? '旧' : '无');
+    return { look, how, signIn, openData, setHome };
 };
 const note = (id, more = {}) => ({ id, state: 'open', kind: 'e', addr: '猫/版本/一', note: `意见 ${id}`, at: new Date().toISOString(), ...more });
 
@@ -617,8 +639,14 @@ const groups = {
         const facts = (more) => ({ issues: [], there: null, approved: false, things: [], ...more });
         const won = (w) => ({ pitches: [{ options: [{ name: '甲', won: w }] }] });
         // the game's own words, letter for letter: what every project without a preset has shown all along
-        is('没写的当游戏：页名、六种状态、四种手写的一字不变', it.presetOf({ preset: 'game' }).id === game.id && it.look(game).pages.map((x) => game.names[x]).join() === '总览,现在,资产,迭代,报告,试玩,谁做的' && game.states.map((x) => x.name).join() === '在比稿,在画,在改,定稿了，还没进游戏,终稿，在游戏里,你认可了' && game.byHand.join() === '在比稿,在画,在改,定稿了，还没进游戏');
+        is('没写的当游戏：页名、九种状态、七种手写的一字不变', it.presetOf({ preset: 'game' }).id === game.id && it.look(game).pages.map((x) => game.names[x]).join() === '总览,现在,资产,迭代,报告,试玩,谁做的' && game.states.map((x) => x.name).join() === '在比稿,在画,在改,定稿了，还没进游戏,终稿，在游戏里,你认可了,选中了,没选中,下一期重做' && game.byHand.join() === '在比稿,选中了,没选中,在画,在改,定稿了，还没进游戏,下一期重做');
         is('游戏：状态照旧推出来', [[{}, { approved: true, there: true }, '你认可了'], [{}, { there: true, issues: [{ when: 'now' }] }, '在改'], [{}, { there: true }, '终稿，在游戏里'], [won(false), {}, '在比稿'], [{ state: '定稿了，还没进游戏' }, {}, '定稿了，还没进游戏'], [won(true), { there: false }, '定稿了，还没进游戏'], [won(true), {}, '在画']].every(([c, f, want]) => game.stateOf(c, facts(f)) === want));
+        // what only somebody can tell of a card stands, whatever the record says of it; and the reader's word goes before all
+        const fixing = { issues: [{ when: 'now' }] }; const wrong = (P, list) => list.filter(([c, f, want]) => P.stateOf(c, facts(f)) !== want).map(([c, f, want]) => `${JSON.stringify([c, f])} 该是 ${want}，是 ${P.stateOf(c, facts(f))}`).join('\n');
+        const odd = [wrong(game, [[{ state: '没选中' }, {}, '没选中'], [{ state: '没选中', ...won(false) }, { there: true, ...fixing }, '没选中'], [{ state: '下一期重做' }, { there: true, ...fixing }, '下一期重做'], [{ state: '下一期重做' }, { approved: true }, '你认可了'], [{ state: '选中了' }, {}, '选中了'], [{ state: '选中了' }, { there: true }, '终稿，在游戏里'], [{ state: '选中了' }, fixing, '在改'], [{ state: '在比稿' }, {}, '在比稿'], [{ state: '在比稿', ...won(false) }, {}, '在比稿'], [{ state: '在比稿', ...won(true) }, {}, '选中了']]),
+            wrong(design, [[{ state: 'passed' }, { there: true, ...fixing }, 'passed'], [{ state: 'again' }, { there: true }, 'again'], [{ state: 'again' }, { approved: true }, 'settled'], [{ state: 'chosen' }, {}, 'chosen'], [{ state: 'chosen', ...won(false) }, {}, 'choosing'], [{ state: 'chosen' }, { there: true }, 'built'], [{ state: 'chosen' }, fixing, 'drawing']])].filter(Boolean).join('\n');
+        is('选中了、没选中、下一期重做：手写的，写了就是它；比稿定了、卡上还写着在比稿的，算选中了', !odd, odd);
+        is('没选中和下一期重做，批注默认记到下一期；软件没有这几种', [[game, '没选中'], [game, '下一期重做'], [design, 'passed'], [design, 'again']].every(([P, id]) => new RegExp(P.final).test(id) && P.stays({ state: id })) && !new RegExp(game.final).test('选中了') && !game.stays({ state: '选中了' }) && !game.stays({}) && !soft.states.some((x) => /没选中|重做/.test(x.name)) && !soft.stays({ state: 'bad' }));
         const at = (things, card = { id: 'k-1' }) => soft.states.find((x) => x.id === soft.stateOf(card, facts({ things, there: true })))?.name;
         const k = (more) => ({ id: 'k-1', lane: 'path', ...more }), about = (lane, more) => ({ id: 'q', lane, about: ['k-1'], ...more });
         is('软件：走到哪看总览，有事等你定的写等你定，出问题的排最前', at([k({ at: 3 })]) === '在 dev' && at([k({ at: 4 })]) === '在 UAT' && at([k({ at: 5 })]) === '已交给 QA' && at([k({ at: 4 }), about('you')]) === '等你定' && at([k({ at: 4 }), about('you', { answer: {} })]) === '在 UAT' && at([k({ at: 4, bad: true })]) === '出问题');
@@ -636,6 +664,33 @@ const groups = {
         say(p, 'a', [{ id: 'k-1', title: '单一', lane: 'path', track: 't', at: 4 }]); p.wb('refresh');
         await opened(p); const boot = JSON.parse((await call('/api/boot')).body);
         is('开着时：页面拿到这一套的词', boot.look.names.assets === '单子' && boot.cards[0].state === '出问题' && boot.look.approve === false);
+    },
+    // A card that is over with says so until somebody writes otherwise: whoever works on it again is told
+    async '选中了和没选中'() {
+        const p = project(); const state = () => read(path.join(p.at, 'cards/cat.json')).state;
+        for (const [n, id] of [['猫甲', 'cat'], ['猫乙', 'dog'], ['猫丙', 'fox']]) p.wb('card', n, '--id', id, '--group', '符号', '--brief', '一句');
+        const [one, two] = [p.wb('card', '猫甲', '--state', '没选中'), p.wb('card', '猫乙', '--state', '选中了')]; is('命令收得下：选中了、没选中', one.ok && two.ok && state() === '没选中', one.out + two.out);
+        const add = (card, ...more) => p.wb('add', card, ...more, '--name', '又一版', '--img', '图 1.png'); const told = add('猫甲', 'version', '--change', '改了', '--why', '试试', '--by', '我'); const quiet = add('猫乙', 'version', '--change', '改了', '--why', '试试', '--by', '我'); const motion = add('猫甲', 'motion', '--what', '看', '--how', '做');
+        is('没选中的又收了一版：照收，提醒状态还写着没选中、怎么改，提的都是还在做的那几种；选中了的不提醒，收动图也不提醒', told.ok && told.out.includes('写着「没选中」') && told.out.includes('wb card 猫甲 --state <在比稿|选中了|在画|在改|定稿了，还没进游戏>') && quiet.ok && !quiet.out.includes('提醒：「猫乙」') && motion.ok && !motion.out.includes('写着「没选中」'), told.out + quiet.out + motion.out);
+        p.wb('card', '猫甲', '--state', '下一期重做'); const known = p.wb('known', '猫甲', '--text', '尾巴短了', '--when', 'now', '--who', '我'); const later = p.wb('known', '猫甲', '--text', '耳朵歪了', '--when', 'next'); is('记成有人正在改的也提醒，记到下一期的不提醒', known.ok && known.out.includes('写着「下一期重做」') && later.ok && !later.out.includes('下一期重做」，页面'), known.out + later.out);
+        p.wb('add', '猫乙', 'pitch', '--name', '三稿', '--option', '甲|图 1.png|9 分|好|won', '--option', '乙|图 1.png|7 分|暗', '--decision', '用甲'); p.wb('add', '猫乙', 'pitch', '--name', '还没定的', '--option', '丙|图 1.png|8 分|亮', '--option', '丁|图 1.png|6 分|挤');
+        p.wb('card', '猫丙', '--state', '选中了'); await opened(p); await until(async () => !JSON.parse((await call('/api/boot')).body).refreshing); const got = drawn({ from: `http://localhost:${port}`, pages: ['card/dog/pitches', 'card/cat', 'assets'] }); const [pitches, card, all] = got.pages.map((x) => x.text); await shut(p);
+        is('比稿那一栏：定了的写着哪稿选中、哪稿没选中；还没定的都不写', (pitches.match(/没选中/g) || []).length === 1 && /甲选中/.test(pitches) && /乙没选中/.test(pitches) && !/[丙丁](没)?选中/.test(pitches), pitches);
+        is('卡片上和资产页上都看得到状态', card.includes('下一期重做') && all.includes('下一期重做') && all.includes('选中了'), `${card}\n${all}`);
+    },
+    // Whose line a workspace is; and being alone on a line makes nobody its lead
+    async '归哪条线、谁是主管'() {
+        const { seat } = await import(pathToFileURL(path.join(ASSETS, 'workbench/lines.mjs')).href);
+        const line = (more) => ({ name: '甲线', places: ['线/甲'], tables: [], figures: [], past: [], ...more }); const who = (name, more) => ({ who: name, doing: `${name} 做的事`, place: '线/甲', state: 'working', title: name, said: { text: '在等：图。下一步：接上' }, ...more });
+        const sit = (l, ...people) => { const [r] = seat([line(l)], people); return { ...r, leads: people.filter((x) => x.lead).map((x) => x.who).join() }; };
+        const alone = sit({}, who('小一')); is('一条线上只有一个人：不标成主管；写着这几句是谁说的', !alone.leads && alone.teller === '小一', JSON.stringify(alone));
+        is('登记表写了主管是谁，才是主管：看名字，也看他那件事的名字', sit({ lead: '小一' }, who('小一'), who('小二')).leads === '小一' && sit({ lead: '小二 做的事' }, who('小一'), who('小二')).leads === '小二 做的事' && !sit({ lead: '没来的' }, who('小一')).leads);
+        is('没写主管的：派了别人干活的那个是主管', sit({}, who('小一'), who('小二', { boss: '小一' })).leads === '小一' && !sit({}, who('小一'), who('小二')).leads);
+        is('几个人在、谁也不是主管：不替他们说在等什么', sit({}, who('小一'), who('小二')).teller === '' && sit({ lead: '小一' }, who('小一')).teller === '主管');
+        is('做的事没有名字也不出错', !sit({ lead: '小三' }, { who: '小一', place: '线/甲', state: 'working' }).leads);
+        const two = [line({ name: '甲线', places: ['shop'] }), line({ name: '乙线', places: ['别处', 'shop-home'] })]; const of = (lines, place, shared) => { const p = who('小一', { place }); seat(lines, [p], shared); return p.line; }; const each = [two, [...two].reverse()].map((l) => ['shop', 'shop-2', 'shop-home', 'shop-home-a', '别处', 'other', undefined].map((x) => of(l, x)).join());
+        is('两条线的工作区名字都对得上：归写得更长的那条，和谁排在前面没有关系；都对不上的不归', each.every((x) => x === '甲线,甲线,乙线,乙线,乙线,,'), each.join('\n'));
+        const common = (...places) => ({ name: '共用', places }); is('几条线共用的那几处也照这个算，一样长的算共用', of(two, 'shop-home-a', common('shop')) === '乙线' && of(two, 'shop-home-a', common('shop-home')) === '共用' && of(two, 'shop-2', common('shop')) === '共用' && of(two, 'bots/a', common('bots/')) === '共用');
     },
     async '由哪些做法组合'() {
         const p = project(); const it = await import(pathToFileURL(path.join(p.assets, 'workbench/ways.js')).href).catch(() => null);
@@ -1488,16 +1543,150 @@ process.stdout.write(JSON.stringify(out)); process.exit(0);`;
     async '真的删掉'() {
         const p = project({ git: true }); const { lib, index, sign, add, there, age, onList, card, goods, at, older, lying } = stock(p); sign();
         const [a, b, c, d] = ['甲', '乙', '丙', '丁'].map((n) => add(`没人用的${n}`)); age(); const l = p.wb('clean'); const n = listOf(l); const code = (k) => `${n}-${at(l, k)}`; const moved = p.wb('clean', n, ...[a, b, c, d].map((k) => at(l, k)), '--yes'); const rest = goods(); const all = () => treeOf(lib('recycle')); const was = all();
-        const soon = p.wb('clean', code(a), '--delete'); is('没放满 30 天的删不掉，说还要几天', moved.ok && was && !soon.ok && soon.out.includes('还要再放 30 天') && all() === was, soon.out);
+        const soon = p.wb('clean', code(a), '--delete', ...DAY); is('没放满 30 天的删不掉，说还要几天', moved.ok && was && !soon.ok && soon.out.includes('还要再放 30 天') && all() === was, soon.out);
         for (const k of [a, b, c]) older(code(k), 31); const now = all();
-        const no = [['--delete'], [n, '--delete'], ['全部', '--delete'], [`${n}-1-3`, '--delete'], [code(a), 'abcdef-1', '--delete'], [code(a), '--delete', '--yes']].map((w) => [w.join(' '), p.wb('clean', ...w)]); is('没写编号、写清单号、写一段、写错一个：一样都不删', no.every(([, r]) => !r.ok && r.out.includes('什么也没动')) && all() === now, no.filter(([, r]) => r.ok || !r.out.includes('什么也没动')).map(([w, r]) => `${w}：${r.out}`).join('\n'));
+        const no = [['--delete'], [n, '--delete'], ['全部', '--delete'], [`${n}-1-3`, '--delete'], [code(a), 'abcdef-1', '--delete'], [code(a), '--delete', '--yes']].flatMap((w) => [w, [...w, ...DAY]]).map((w) => [w.join(' '), p.wb('clean', ...w)]); is('没写编号、写清单号、写一段、写错一个：一样都不删', no.every(([, r]) => !r.ok && r.out.includes('什么也没动')) && all() === now, no.filter(([, r]) => r.ok || !r.out.includes('什么也没动')).map(([w, r]) => `${w}：${r.out}`).join('\n'));
         p.wb('clean'); p.wb('refresh'); p.wb('check'); is('放满了也不会自己删：列清单、重新读、检查都不动它', lying().length === 4 && all() === now);
-        const r = p.wb('clean', code(a), code(d), '--delete'); const log = fs.existsSync(lib('cleanup/deleted.jsonl')) ? fs.readFileSync(lib('cleanup/deleted.jsonl'), 'utf8').trim().split('\n').map((x) => JSON.parse(x)) : [];
+        const r = p.wb('clean', code(a), code(d), '--delete', ...DAY); const log = fs.existsSync(lib('cleanup/deleted.jsonl')) ? fs.readFileSync(lib('cleanup/deleted.jsonl'), 'utf8').trim().split('\n').map((x) => JSON.parse(x)) : [];
         is('放满 30 天、又逐个点了头的才删：只删写了编号的那一样，记一笔删了什么', r.ok && !lying().includes(code(a)) && [b, c, d].every((k) => lying().includes(code(k))) && goods() === rest && log.length === 1 && log[0].key === a && log[0].name === '没人用的甲.png' && r.out.includes('找不回来') && r.out.includes('还要再放 30 天'), r.out);
-        card(p.at, 'cat', { cover: b }); const used = p.wb('clean', code(b), '--delete'); is('要删的那一刻又有人在用：不删，放回原处', !used.ok && there(b) && used.out.includes('放回原处') && !lying().includes(code(b)), used.out);
-        fs.symlinkSync(p.root, lib('recycle', code(c), 'files', '外面'), 'junction'); const link = p.wb('clean', code(c), '--delete'); is('回收处的文件夹里混进了链接：不删，外面的东西都在', !link.ok && link.out.includes('链接') && lying().includes(code(c)) && fs.existsSync(path.join(p.root, 'src.mjs')) && fs.existsSync(p.config), link.out); fs.unlinkSync(lib('recycle', code(c), 'files', '外面'));
+        card(p.at, 'cat', { cover: b }); const used = p.wb('clean', code(b), '--delete', ...DAY); is('要删的那一刻又有人在用：不删，放回原处', !used.ok && there(b) && used.out.includes('放回原处') && !lying().includes(code(b)), used.out);
+        fs.symlinkSync(p.root, lib('recycle', code(c), 'files', '外面'), 'junction'); const link = p.wb('clean', code(c), '--delete', ...DAY); is('回收处的文件夹里混进了链接：不删，外面的东西都在', !link.ok && link.out.includes('链接') && lying().includes(code(c)) && fs.existsSync(path.join(p.root, 'src.mjs')) && fs.existsSync(p.config), link.out); fs.unlinkSync(lib('recycle', code(c), 'files', '外面'));
         const words = { 命令说明: p.wb('help').out, 清单的输出: l.out + moved.out, 清单的页面: fs.readFileSync(lib(`cleanup/${n}.html`), 'utf8'), ...Object.fromEntries(['workbench.md', 'workbench-rules.md'].map((f) => [f, fs.readFileSync(path.join(ASSETS, '..', f), 'utf8')])) };
         const silent = Object.entries(words).filter(([, t]) => !t.includes('找不回来') || !t.includes('30 天')).map(([k]) => k); is('真删了找不回来、30 天里放得回来：命令说明、输出、清单页面、两份说明书都写着', !silent.length, silent.join('、'));
+    },
+    // How long a thing has lain there is worked out by the clock of this computer. What if that is wrong?
+    async '时钟错了就不删'() {
+        const p = project({ git: true }); const { lib, sign, add, there, age, at, older, lying } = stock(p); sign(); const all = () => treeOf(lib('recycle')); const words = (ms) => new Date(ms).toLocaleDateString('zh-CN', { year: 'numeric', month: 'long', day: 'numeric' }); const day = (n) => new Date(Date.now() + n * 864e5).toLocaleDateString('sv');
+        const [a, b, c] = ['甲', '乙', '丙'].map((n) => add(`没人用的${n}`)); age(); const l = p.wb('clean'); const n = listOf(l); const code = (k) => `${n}-${at(l, k)}`;
+        // behind: what is put away now would seem to have lain there for two months as soon as the clock is right again
+        clock(p, -60); const [early, told] = [p.wb('clean', n, at(l, a), '--yes'), p.wb('clean', n, at(l, a), '--yes', ...DAY)]; clock(p, null);
+        is('时钟慢了两个月：不挪，写明它说今天几号、最近一次记录是几号；用户说的日期和它对不上，也不挪', !early.ok && early.out.includes('时钟多半慢了') && early.out.includes(day(-60)) && early.out.includes(day(0)) && early.out.includes('什么也没动') && !told.ok && told.out.includes('差 60 天') && [a, b, c].every(there) && !lying().length, early.out + told.out);
+        const i = read(lib('idle.json')); write(lib('idle.json'), { ...i, at: Date.now() + 60 * 864e5 }); const [odd, sure] = [p.wb('clean', n, at(l, c), '--yes'), p.wb('clean', n, at(l, c), '--yes', ...DAY)]; is('时钟没错、是记录写成了以后的日子：先停下来说，用户说的日期对得上就挪', !odd.ok && odd.out.includes('时钟多半慢了') && sure.ok && !there(c), odd.out + sure.out); p.wb('clean', n, '--back');
+        p.wb('clean', n, at(l, a), at(l, b), '--yes'); older(code(b), 31); const was = all();
+        const ask = p.wb('clean', code(a), code(b), '--delete'); is('没写今天几号：一样也不删，列出哪天放进来的（带年份）、这台电脑以为今天几号，要去问用户；只叫人删放满了的那一样', !ask.ok && all() === was && ask.out.includes('什么也没删') && [words(Date.now()), words(Date.now() - 31 * 864e5), day(0), '问用户今天几号', '再过 30 天才能删', '找不回来', `wb clean ${code(b)} --delete --today`].every((w) => ask.out.includes(w)), ask.out);
+        const none = p.wb('clean', code(a), '--delete'); is('一样都没放满的：直接说现在不能删，不用去问', !none.ok && none.out.includes('现在一样也不能删') && !none.out.includes('--today') && all() === was, none.out);
+        const no = ['明天', '2026-2-3', '2026-02-30', '20261231', day(-2), day(2)].map((d) => [d, p.wb('clean', code(b), '--delete', '--today', d)]).concat([['没写', p.wb('clean', code(b), '--delete', '--today')]]); is('日期写得不对、或者和这台电脑差两天以上：不删', no.every(([, r]) => !r.ok) && all() === was, no.filter(([, r]) => r.ok).map(([d, r]) => `${d}：${r.out}`).join('\n'));
+        // ahead: everything seems to have lain there long enough
+        clock(p, 40); const [seen, fast] = [p.wb('clean', code(a), '--delete'), p.wb('clean', code(a), '--delete', ...DAY)]; clock(p, null); is('时钟快了四十天、看着都放满了：问用户的时候写着它以为的日期；用户说了真的日期就不删', seen.out.includes(day(40)) && !fast.ok && fast.out.includes('差 40 天') && fast.out.includes('时钟调对') && all() === was, seen.out + fast.out);
+        const late = p.wb('clean', code(b), '--delete', '--today', day(1)); is('差一天不要紧：有的地方已经过了零点', late.ok && !lying().includes(code(b)) && lying().includes(code(a)), late.out);
+        // the list too is made by the slow clock, in a library nobody wrote to for long: that somebody looked on a later day stays known
+        const q = project(); const s = stock(q); s.sign(); const [x, y] = ['丁', '戊'].map((n) => s.add(`没人用的${n}`)); s.age(); const still = () => { for (const f of ['index.json', 'history.jsonl']) if (fs.existsSync(s.lib(f))) fs.utimesSync(s.lib(f), Date.now() / 1000 - 80 * 86400, Date.now() / 1000 - 80 * 86400); };
+        still(); const z = s.add('刚换下来的'); still(); clock(q, -60); const list = q.wb('clean'); const move = q.wb('clean', listOf(list), s.at(list, x), '--yes'); clock(q, null);
+        is('时钟慢着的时候列的清单，自己先说时钟慢了；接着照它挪，也不挪', list.ok && list.out.includes('时钟多半慢了') && list.out.includes('--today') && list.out.includes(`照这台电脑的时钟，今天是 ${day(-60)}`) && fs.readFileSync(s.lib(`cleanup/${listOf(list)}.html`), 'utf8').includes('时钟多半慢了') && !move.ok && !s.lying().length && [x, y, z].every(s.there), list.out + move.out);
+        const next = q.wb('clean'); is('时钟调对以后：慢着的时候才第一次看到没人用的，不会一下子算成放了两个月', !next.out.includes('时钟多半慢了') && s.onList(next).map((i) => i.key).sort().join() === [x, y].sort().join() && s.idle()[z] > Date.now() - 864e5, next.out);
+        // the last who wrote that record was a workbench from before it kept the latest day
+        const { seen: _, ...rest } = read(s.lib('idle.json')); write(s.lib('idle.json'), { ...rest, at: Date.now() - 60 * 864e5 }); still(); clock(q, -60); const again = q.wb('clean'); clock(q, null); is('旧版的工作台最后写过记录，里面没有看到过的最晚日子：照样看得出时钟慢了，没人用的起点也不往前挪', again.out.includes('时钟多半慢了') && s.idle()[z] === rest.since[z], again.out);
+        // the other way round: it was ahead once, and everything written down then is from days to come
+        clock(q, 50); q.wb('clean'); clock(q, null); const [odd2, told2] = [q.wb('clean'), q.wb('clean', ...DAY)]; is('时钟快过一次：清单说记录是以后的日子；用户说的日期对得上，以后照这台电脑的算', odd2.out.includes('时钟多半慢了') && told2.ok && !told2.out.includes('时钟多半慢了') && !q.wb('clean').out.includes('时钟多半慢了') && !q.wb('clean', '--today', day(5)).ok, odd2.out + told2.out);
+        // nothing in the library tells, but somebody's commit is from later
+        const g = project({ git: true }); const t = stock(g); t.sign(); const w = t.add('没人用的己'); t.age(); const when = { ...process.env, GIT_COMMITTER_DATE: `@${Math.floor(Date.now() / 1000) + 30 * 86400} +0000` }; spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'later'], { cwd: g.root, env: when });
+        const lg = g.wb('clean'); const [stop, go] = [g.wb('clean', listOf(lg), t.at(lg, w), '--yes'), g.wb('clean', listOf(lg), t.at(lg, w), '--yes', ...DAY)]; is('素材库里看不出来，git 里有更晚的提交：也先停下来问', lg.out.includes('时钟多半慢了') && !stop.ok && stop.out.includes(day(30)) && stop.out.includes('什么也没动') && go.ok && !t.there(w), lg.out + stop.out + go.out);
+    },
+    // Which branches still say what is needed (branches.mjs). Everything here is made just now: a clock ten days ahead makes it old.
+    async '快照和旧分支不算在用'() {
+        const p = project({ git: true }); const { lib, sign, add, there, age, onList, card, at } = stock(p); sign(); const DAYS = 10; const later = `@${Math.floor(Date.now() / 1000) + DAYS * 86400} +0000`;
+        const { git, side, file, swap, once, apart } = history(p, card);
+        const K = Object.fromEntries(['标签上', '并进去的旧分支', '换了提交号并进去的', '远端的旧分支', '有自己改动的分支', '快照里', '干净的旧工作区', '旧工作区里没提交的', '锁着的工作区', '没有分支的工作区', '存起来的改动', '没人用的'].map((n) => [n, add(n)]));
+        once('tagged', K.标签上, () => git(['tag', 'v1'])); once('done', K.并进去的旧分支, () => git(['branch', 'done'])); once('far', K.远端的旧分支, (id) => git(['update-ref', 'refs/remotes/origin/far', id])); for (const [id, key] of [['tidy', K.干净的旧工作区], ['held', K.锁着的工作区]]) once(id, key, () => git(['branch', id])); let loose; once('loose', K.没有分支的工作区, (id) => (loose = id)); git(['branch', 'messy']);
+        apart('again', K.换了提交号并进去的); git(['commit', '-q', '--allow-empty', '-m', '中间又有别的']); git(['cherry-pick', 'again']); swap('again'); apart('own', K.有自己改动的分支);
+        apart('shot', K.快照里); git(['update-ref', 'refs/tool/checkpoints/a/1', 'shot']); git(['branch', '-qD', 'shot']);
+        for (const id of ['tidy', 'messy', 'held']) git(['worktree', 'add', '-q', side(id), id]); git(['worktree', 'lock', side('held')]); git(['worktree', 'add', '-q', '--detach', side('loose'), loose]); card(path.join(side('messy'), 'ai/workbench'), 'new', { cover: K.旧工作区里没提交的 }); write(path.join(side('tidy'), 'ai/workbench/auto/now.json'), {});
+        card(p.at, 'stashed', { cover: K.存起来的改动 }); git(['stash', 'push', '-q', '-u', '--', file('stashed')]);
+        const names = (r) => onList(r).map((x) => x.name.replace(/\.\w+$/, '')).sort().join(); const same = (r, list) => names(r) === [...list].sort().join();
+        age(); const fresh = p.wb('clean'); is('工具自己存的快照不算有人在用；刚动过的分支、工作区都算', fresh.ok && same(fresh, ['快照里', '没人用的']) && fresh.out.includes('工具自己存的快照 1 份，在 refs/tool/checkpoints/ 下') && !fresh.out.includes('旧分支'), fresh.out);
+        // half a card, on a branch from before it was put right
+        write(path.join(p.root, file('cut')), '{"cover": "'); git(['add', '-f', file('cut')]); git(['commit', '-qm', 'cut']); git(['branch', 'cut']); git(['rm', '-qf', file('cut')]); git(['commit', '-qm', '-cut']); const stop = p.wb('clean');
+        clock(p, DAYS); age(); const old = p.wb('clean'); const free = ['快照里', '没人用的', '并进去的旧分支', '换了提交号并进去的', '远端的旧分支', '干净的旧工作区'];
+        is('改动都并进去了、一个多星期没人动的分支和工作区，不再算；有自己的改动、没提交的文件、锁着的、标签、没有分支的、存起来的，都还算', old.ok && same(old, free), `${names(old)}\n${old.out}`);
+        is('坏掉的卡片在还算数的分支上才拦着', !stop.ok && stop.out.includes('cards/cut.json') && old.ok, stop.out);
+        is('清单上写明不算的是哪几条、旧分支还提到哪几样；没人动、可是还算着的也说，为什么', ['again', 'cut', 'done', 'tidy', 'far'].every((b) => old.out.includes(b)) && old.out.includes('own（有没并进去的改动）') && old.out.includes('messy（工作区里有没提交的文件）') && !old.out.includes('held（') && old.out.includes('只有旧分支上的 ai/workbench/cards/done.json 还提到它') && fs.readFileSync(lib(`cleanup/${listOf(old)}.html`), 'utf8').includes('只有旧分支上的 ai/workbench/cards/done.json 还提到它') && !/没人用的\.png.*只有旧分支/.test(old.out), old.out);
+        // somebody goes on there: it counts again, and what was put away meanwhile comes back by itself
+        const moved = p.wb('clean', listOf(old), at(old, K.并进去的旧分支), at(old, K.换了提交号并进去的), '--yes'); const kept = [p.wb('clean', '--back'), p.wb('clean', `${listOf(old)}-${at(old, K.并进去的旧分支)}`, '--delete')]; is('挪进回收处以后，看单子、问能不能真删的时候，也写着旧分支还提到它', kept.every((r) => r.out.includes('放进来那天，只有旧分支上的 ai/workbench/cards/done.json 还提到它')), kept.map((r) => r.out).join('')); const more = git(['commit-tree', 'done^{tree}', '-p', 'done', '-m', '又接着做'], { env: { ...process.env, GIT_COMMITTER_DATE: later, GIT_AUTHOR_DATE: later } }); git(['update-ref', '-m', 'x', 'refs/heads/done', more], { env: { ...process.env, GIT_COMMITTER_DATE: later } });
+        const back = p.wb('clean'); is('又有人在那条分支上接着做：它重新算在用，挪走的那一样自己放回来，别的不动', moved.ok && !moved.out.includes('没动') && back.ok && back.out.includes('从回收处放回来了：并进去的旧分支') && there(K.并进去的旧分支) && !there(K.换了提交号并进去的), moved.out + back.out);
+        // a workspace somebody only looked into again
+        fs.utimesSync(path.join(side('tidy'), 'ai/workbench/auto/now.json'), Date.now() / 1000 + 9 * 86400, Date.now() / 1000 + 9 * 86400); p.wb('clean'); is('旧工作区里又动过文件：也重新算', !Object.keys(read(lib('idle.json')).since).includes(K.干净的旧工作区)); clock(p, null);
+    },
+    async '拿不准的旧分支照样算'() {
+        const { look, how, signIn, openData, setHome } = await asking(); const board = (at) => path.join(at, 'ai/workbench');
+        const p = project({ git: true }); const { sign, add, card, idle } = stock(p); sign(); const { git, trunk, side, put, drop, swap, once, apart } = history(p, card);
+        const K = Object.fromEntries(['同一分支的第二个工作区里没提交的', '工作区里正改着代码', '工作区打不开', '发布分支', '没记下什么时候动过', '并了可是没拿', '并进去又撤掉', '并进去又用一次合并撤掉', '拣进去又撤掉', '并进去又整张删掉', '撤掉以前那张卡又添过别的', '换回主分支早先用过的、并进去又换了回来', '主分支只在别的卡上用过、新卡没拿', '换回主分支早先用过的、合并时没拿', '工作区的文件夹空了', '数据文件夹搬了地方', '搬了地方，那里的脚本提到的', '搬了地方，那里还没提交的', '变基停在一半、先收起来的', '名字就是长期留着的', '刚开的、没留下记录', '撤掉又放回来、后来换掉', '普通的旧分支', '并进去以后又换掉', '旧文档里的图'].map((n) => [n, add(n)])); K.只有旧分支提到的文档 = add('只有旧分支提到的文档', { original: true, stay: false }, 'md', `![](${K.旧文档里的图})`); const [plain, taken] = [K.普通的旧分支, K.并进去以后又换掉]; const [theirs, called] = ['别人的主分支', '别人的主分支叫别的名字'].map((n) => add(n)); const OFF = ['撤掉又放回来、后来换掉', '普通的旧分支', '并进去以后又换掉', '旧文档里的图', '只有旧分支提到的文档'];
+        git(['branch', 'both']); git(['worktree', 'add', '-q', side('one'), 'both']); git(['worktree', 'add', '-q', '-f', side('two'), 'both']); card(board(side('two')), 'fresh', { cover: K.同一分支的第二个工作区里没提交的 });
+        for (const [id, key] of [['busy', K.工作区里正改着代码], ['away', K.工作区打不开]]) once(id, key, () => git(['branch', id])), git(['worktree', 'add', '-q', side(id), id]); write(path.join(side('busy'), 'src.mjs'), '改到一半'); fs.renameSync(side('away'), `${side('away')} 搬走了`);
+        once('release', K.发布分支, () => git(['branch', 'release/1.0'])); const ends = []; once('theirs', theirs, (id) => ends.push(id)); once('called', called, (id) => ends.push(id)); once('unlogged', K.没记下什么时候动过, () => git(['-c', 'core.logAllRefUpdates=false', 'branch', 'unlogged']));
+        const merge = (id, ...how) => git(['merge', '-q', '--no-ff', ...how, '-m', `merge ${id}`, id]); apart('ours', K.并了可是没拿); merge('ours', '-s', 'ours'); apart('undone', K.并进去又撤掉); merge('undone'); git(['commit', '-q', '--allow-empty', '-m', '中间又有别的']); git(['revert', '--no-edit', '-m', '1', 'HEAD~1']);
+        apart('back', K.并进去又用一次合并撤掉); merge('back'); git(['checkout', '-q', '-b', 'fix']); git(['revert', '--no-edit', 'back']); git(['checkout', '-q', trunk]); git(['commit', '-q', '--allow-empty', '-m', '又有别的']); merge('fix'); apart('pick', K.拣进去又撤掉); git(['commit', '-q', '--allow-empty', '-m', '别的']); git(['cherry-pick', 'pick']); git(['revert', '--no-edit', 'HEAD']);
+        apart('again', K['撤掉又放回来、后来换掉']); merge('again'); git(['revert', '--no-edit', '-m', '1', 'HEAD']); git(['revert', '--no-edit', 'HEAD']); swap('again');
+        // taken back out in other ways than by git's own words for it; or never taken over, though the picture had been there
+        apart('gone', K.并进去又整张删掉); merge('gone'); drop('gone'); apart('grew', K.撤掉以前那张卡又添过别的); merge('grew'); const more = { versions: [{ img: 'feedfeedfeedfeed.png' }] }; put('grew', K.撤掉以前那张卡又添过别的, more); put('grew', undefined, { ...more, say: '先撤掉 grew' });
+        put('swung', K['换回主分支早先用过的、并进去又换了回来']); const was = swap('swung'); apart('swung', K['换回主分支早先用过的、并进去又换了回来']); merge('swung'); put('swung', was, { say: '还是原来那张好' });
+        once('seen', K['主分支只在别的卡上用过、新卡没拿']); apart('pitch', K['主分支只在别的卡上用过、新卡没拿']); merge('pitch', '-s', 'ours'); once('turn', K['换回主分支早先用过的、合并时没拿']); apart('turn', K['换回主分支早先用过的、合并时没拿']); merge('turn', '-s', 'ours'); swap('turn');
+        once('hollow', K.工作区的文件夹空了, () => git(['branch', 'hollow'])); git(['worktree', 'add', '-q', side('hollow'), 'hollow']); fs.renameSync(side('hollow'), `${side('hollow')} 搬空了`); fs.mkdirSync(side('hollow'));
+        // the data folder was moved on a branch, and something else is left where it was
+        write(path.join(p.at, 'tools/a.mjs'), '1'); git(['add', '-f', 'ai/workbench/tools']); git(['commit', '-qm', 'tools']); git(['worktree', 'add', '-q', '-b', 'moved', side('moved')]); const cwd = side('moved'); const docs = path.join(cwd, 'docs/workbench'); fs.mkdirSync(docs, { recursive: true }); for (const x of ['workbench.json', 'cards']) git(['mv', `ai/workbench/${x}`, `docs/workbench/${x}`], { cwd });
+        card(docs, 'moved', { cover: K.数据文件夹搬了地方 }); write(path.join(docs, 'tools/b.mjs'), `'${K['搬了地方，那里的脚本提到的']}'`); git(['add', '-A', 'docs'], { cwd }); git(['commit', '-qm', 'moved'], { cwd }); card(docs, 'fresh', { cover: K['搬了地方，那里还没提交的'] });
+        const [one, two] = ['aaaaaaaaaaaaaaa1.png', 'aaaaaaaaaaaaaaa2.png']; apart('stuck', one); put('stuck', two); git(['worktree', 'add', '-q', side('stuck'), 'stuck']); card(board(side('stuck')), 'stuck', { cover: one, about: K['变基停在一半、先收起来的'] }); try { git(['rebase', '--autostash', trunk], { cwd: side('stuck') }); } catch {} card(board(side('stuck')), 'stuck', { cover: one });
+        once('qa', K.名字就是长期留着的, () => git(['branch', 'qa'])); once('young', K['刚开的、没留下记录'], () => git(['branch', 'young'])); git(['reflog', 'expire', '--expire=now', 'refs/heads/young']); fs.utimesSync(path.join(p.root, '.git/refs/heads/young'), Date.now() / 1000 + 9 * 86400, Date.now() / 1000 + 9 * 86400);
+        once('doc', K.只有旧分支提到的文档, () => git(['branch', 'doc'])); once('plain', plain, () => git(['branch', 'plain'])); git(['worktree', 'add', '-q', side('plain'), 'plain']); apart('taken', taken); merge('taken'); swap('taken');
+        const u = look(p.at); const got = Object.entries(K).map(([n, k]) => `${n} ${how(u, k)}`); is('拿不准的都算：同一条分支开了两个工作区、正改着代码没提交、工作区打不开、发布分支、没记下什么时候动过、并了可是没拿、并进去又撤掉或删掉的、数据文件夹在那里搬了地方的；主分支用过、又换成新的才不算', Object.entries(K).every(([n, k]) => how(u, k) === (OFF.includes(n) ? '旧' : '算')), got.join('\n'));
+        is('清单上写得出是哪几条、为什么还算', ['both（工作区里有没提交的文件）', 'busy（工作区里有没提交的文件）', ...['ours', 'undone', 'back', 'pick', 'gone', 'grew', 'swung', 'pitch', 'turn'].map((b) => `${b}（它提到的 1 样，主分支没拿，或者只是拿掉、没换上新的）`)].every((w) => u.kept.includes(w)) && ['away', 'hollow'].every((b) => u.kept.some((k) => k.startsWith(`${b}（它的工作区`) && k.endsWith('在这台电脑上打不开）'))) && u.looked.join().includes('另有 2 个在这台电脑上打不开，里面没提交的看不到') && !/plain|taken|release|unlogged|qa|young/.test(u.kept.join()), u.kept.join('\n'));
+        // where the command is run somebody is at work; and so it is where another project has its workbench open
+        const [here, q] = [look(p.at, { here: board(side('plain')) }), project()]; q.set((c) => (c.library = p.library)); signIn(openData(q.at)); const apartFrom = look(q.at); setHome(board(side('plain'))); const open = look(q.at); is('在哪个旧工作区里跑命令，哪个就还算；别的项目的工作台开在哪个工作区，哪个也算', how(here, plain) === '算' && how(here, taken) === '旧' && how(apartFrom, plain) === '旧' && how(open, plain) === '算', [here, apartFrom, open].map((x) => `${how(x, plain)} ${how(x, taken)}`).join('\n'));
+        setHome(p.at); clock(p, 10); const there = p.wb('clean', '--data', board(side('plain'))); const seen = Object.keys(idle()); p.wb('clean'); clock(p, null); is('从旧工作区里跑 wb clean 也一样', there.ok && there.out.includes('批注记在那里') && !seen.includes(plain) && seen.includes(taken) && Object.keys(idle()).includes(plain), there.out);
+        // the main branches of two others: they stopped long ago, and took nothing of all this
+        git(['config', 'remote.team/origin.url', 'x']); git(['update-ref', `refs/remotes/team/origin/${trunk}`, ends[0]]); git(['update-ref', 'refs/remotes/old/team/work', ends[1]]); git(['symbolic-ref', 'refs/remotes/old/team/HEAD', 'refs/remotes/old/team/work']); const wide = look(p.at); is('别人的主分支总算，叫别的名字也认得出；它们没走到那一步，旧分支提到的就都还算', [theirs, called, plain, taken].every((k) => how(u, k) !== '算' && how(wide, k) === '算'), [theirs, called, plain, taken].map((k) => `${how(u, k)} ${how(wide, k)}`).join('\n'));
+        git(['branch', '-m', trunk, '主线']); git(['update-ref', '-d', `refs/remotes/team/origin/${trunk}`]); git(['symbolic-ref', '-d', 'refs/remotes/old/team/HEAD']); const lost = look(p.at); is('认不出哪条是主分支：旧分支都算，清单上说一声', how(lost, plain) === '算' && how(lost, taken) === '算' && lost.looked.join().includes('没认出哪条是主分支'), lost.looked.join('\n'));
+        // the workbench is opened in a workspace of its own; what only that one took over still waits for the main branch
+        const b = project({ git: true }); const s = stock(b); s.sign(); const h = history(b, s.card); const [pr, on] = ['只并进了自己这边', '主分支上的'].map((n) => s.add(n)); const mine = h.side('mine'); b.set((c) => (c.library = b.library)); h.git(['commit', '-qam', 'the library for every workspace']); h.put('hero', on); h.git(['worktree', 'add', '-q', '-b', 'mine', mine]); h.apart('pr', pr); h.git(['merge', '-q', '--no-ff', '-m', 'pr', 'pr'], { cwd: mine }); h.swap('pr', mine); h.drop('hero', mine);
+        const waits = look(board(mine)); is('工作台开在自己的工作区里：主分支总算；只并进了自己这边、还没进主分支的，也还算', how(waits, on) === '算' && how(waits, pr) === '算' && waits.kept.includes('pr（有没并进去的改动）'), waits.kept.join('\n'));
+        h.git(['rm', '-rqf', 'ai/workbench']); h.git(['commit', '-qm', 'elsewhere']); remove(b.at); const alone = look(board(mine)); is('主分支上根本没有工作台的数据：照工作台开着的那条分支算', how(alone, pr) === '旧' && alone.looked.join().includes('旧分支 pr'), `${how(alone, pr)}\n${alone.looked.join()}\n${alone.kept.join()}`);
+    },
+
+    // What became of a picture on the main branch since an old branch left. Only something new in its place says that it is done with
+    async '旧分支提到的，原处换成新的才不算'() {
+        const { look, how, signIn, openData } = await asking(); const p = project({ git: true }); const { lib, sign, add, card } = stock(p); sign(); const { git, trunk } = history(p, card); const v = (...all) => all.map(([name, img]) => ({ ...(name && { name }), img }));
+        // each card before the branch left, as it left, and the steps since. X is what is asked about; null: the card is taken away
+        const CASES = {
+            '旧 换成新的': [0, { cover: 'X' }, { cover: 'A' }],
+            '旧 换成新的，旁边又添了别的': [0, { cover: 'X', versions: v(['一', 'A']) }, { cover: 'B', versions: v(['二', 'C'], ['一', 'A']) }],
+            '旧 那一版换了图，又排到后面去了': [0, { versions: v(['一', 'X']) }, { versions: v(['二', 'A'], ['一', 'B']) }],
+            '算 只拿掉，留下的本来就有': [0, { cover: 'X', versions: v(['一', 'A']) }, { versions: v(['一', 'A']) }],
+            '算 先添上新的，过后只把它拿掉': [0, { cover: 'X' }, { cover: 'X', versions: v(['二', 'A']) }, { versions: v(['二', 'A']) }],
+            '算 拿掉一版，同时别处添了一张': [0, { versions: v(['一', 'A'], ['二', 'X']) }, { cover: 'B', versions: v(['一', 'A']) }],
+            '算 没名字的一列，拿掉以后后面的顶上来': [0, { versions: v(['', 'X'], ['', 'A']) }, { versions: v(['', 'A']) }],
+            '算 换回早先用过的': [{ cover: 'A' }, { cover: 'X' }, { cover: 'A' }],
+            '算 换回早先用过的，再换成新的': [{ cover: 'A' }, { cover: 'X' }, { cover: 'A' }, { cover: 'B' }],
+            '算 两处都用着，只有一处换成新的': [0, { cover: 'X', versions: v(['一', 'X']) }, { cover: 'A', versions: [] }],
+            '算 整张卡删掉': [0, { cover: 'X' }, null],
+            '算 主分支放在别处，分支拿它当封面，合并时没拿': [0, { versions: v(['一', 'X']) }, { versions: v(['一', 'A']) }],
+            '算 说是撤掉，先放一张占位的': [0, { cover: 'X' }],
+        };
+        const DEMOS = [['base'], ['base', 'foo', ['x', 'one']], ['base', 'foo', 'bar', ['x', 'two']], ['base', 'bar', ['x', 'two']]].map((l) => l.map((d) => (Array.isArray(d) ? { id: d[0], name: d[0], from: d[1] } : { id: d, name: d }))); for (const d of ['base', 'foo', 'bar', 'one', 'two']) write(lib('demos', d, 'index.html'), d);
+        const names = Object.keys(CASES); const K = Object.fromEntries(names.map((n) => [n, add(n)])); const others = {}; const put = (n, state) => card(p.at, `c${names.indexOf(n)}`, JSON.parse(JSON.stringify(state).replace(/"([ABCX])"/g, (_, l) => `"${l === 'X' ? K[n] : (others[n + l] ||= `${String(Object.keys(others).length + 1).padStart(16, '0')}.png`)}"`))); const commit = (say) => (git(['add', '-A', 'ai/workbench/cards', 'ai/workbench/workbench.json']), git(['commit', '-qm', say]), git(['rev-parse', 'HEAD']));
+        const step = (k) => { for (const n of names) CASES[n][k] ? put(n, CASES[n][k]) : CASES[n][k] === null && remove(path.join(p.at, 'cards', `c${names.indexOf(n)}.json`)); p.set((c) => ((c.library = p.library), (c.demos = DEMOS[k]))); return commit(`第 ${k} 步`); };
+        const [wish, off] = names.slice(-2); const start = step(0); step(1); git(['branch', 'left']); git(['checkout', '-q', '-b', 'wish']); put(wish, { cover: 'X', versions: v(['一', 'X']) }); commit('当封面'); git(['checkout', '-q', trunk]); git(['merge', '-q', '-s', 'ours', '-m', 'wish', 'wish']); step(2); step(3); put(off, { cover: 'A' }); const end = commit('先撤掉，放一张占位的');
+        const all = (u) => names.map((n) => `${how(u, K[n])} ← ${n}`).concat(['foo', 'one'].map((d) => `${how(u, d, 'builds')} ← ${d}`)).join('\n'); const right = `${names.map((n) => `${n[0]} ← ${n}`).join('\n')}\n算 ← foo\n旧 ← one`; const every = right.replace(/^旧/gm, '算');
+        const u = look(p.at); is('旧分支提到的，主分支在同一张卡的同一个位置上换成新的才不算；只拿掉、换回老的、别处添了新的、没拿过的都还算，设置里的试玩版也一样', all(u) === right, all(u)); is('清单上写明那条旧分支还有几样算着', ['left（它提到的 10 样', 'wish（它提到的 11 样'].every((w) => u.kept.includes(`${w}，主分支没拿，或者只是拿掉、没换上新的）`)), u.kept.join('\n'));
+        // the main branch of this computer is not up to date; the one of somebody else never took any of it
+        git(['update-ref', `refs/remotes/origin/${trunk}`, end]); git(['update-ref', `refs/heads/${trunk}`, start]); const late = look(p.at); is('这台电脑上的主分支只是落后了：照远端那条看', all(late) === right, all(late));
+        git(['update-ref', `refs/remotes/upstream/${trunk}`, start]); const theirs = look(p.at); is('有一条主分支还没走到那一步：都还算', all(theirs) === every, all(theirs)); git(['update-ref', '-d', `refs/remotes/upstream/${trunk}`]);
+        git(['update-ref', `refs/heads/${trunk}`, end]); const cut = path.join(top, `浅${count}`); git(['clone', '-q', '--depth', '5', pathToFileURL(p.root).href, cut]); git(['update-ref', 'refs/remotes/origin/left', 'HEAD~4'], { cwd: cut }); const before = all(look(p.at)); signIn(openData(path.join(cut, 'ai/workbench'))); const shallow = look(p.at); is('只有最近一截历史的那份检出：看不全，都还算', before === right && all(shallow) === every, `${before}\n\n${all(shallow)}`);
+    },
+
+    async '和报告同名的旧网页'() {
+        const p = project(); const { lib, age, onList, card, lying } = stock(p); const NAMES = ['free', 'listed', 'path', 'port', 'panel', 'value', 'before', 'beside', 'inner', 'odd', 'second', 'abroad', 'joined', 'played', 'noted']; const old = (n) => `旧网页 ${n}${/^(played|noted)$/.test(n) ? '' : '<nav class="toc"></nav>'}${n === 'played' ? '' : '<script data-annotate data-title="t">1</script>'}`; const builds = (r) => onList(r).filter((x) => x.kind === '试玩版').map((x) => x.name).sort().join();
+        p.wb('report', 'free', page(p, '报告', { more: `<p data-source="源稿/free/稿.md">源稿/free/稿.md</p><a href="http://free.localhost:${port}/">以前的地址</a><a href="/report/free">这一份</a>` }), '--on', '1', '--name', '报告'); const v = read(p.notes); for (const n of NAMES) (v.reports[n] = structuredClone(v.reports.free)), write(lib('demos', n, 'index.html'), old(n)); v.reports.before.editions[0].old = true;
+        v.notes.push(note('rep00001', { report: 'free', on: 1, addr: '报告/free/整份', view: '#/play/free' })); write(p.notes, v); p.wb('backup'); p.set((c) => (c.demos = [{ id: 'listed', name: '还列着的', kind: 'report' }]));
+        const said = `[打开](http://localhost:${port}/report/free) http://free.localhost:${port}/ ${JSON.stringify({ to: `http://free.localhost:${port}/` })} http://free.localhost:${port}/，里面有 http://free.localhost:${port}/index.html，还有 http://free.localhost:${port}/（点开看） http://free.localhost:${port}/#/3.`; card(p.at, 'cat', { about: said, link: { report: 'free' } }); write(path.join(p.at, 'tools/reports.mjs'), `const ALL = {\n    'free': ['一']\n};\nopen('reports/free/files/x.html');`); write(lib('检查/走一遍.mjs'), `goto('http://free.localhost:${port}')`);
+        card(p.at, 'dog', { about: `demos/path/a.png http://port.localhost:${port + 1}/ [带面板](#/play/panel/debug) [并排](#/play/value/second) ![旧图](http://beside.localhost:${port}/shots/1.png) http://inner.localhost:${port}/comps/a.html ![](http://odd.localhost:${port}/(1).png) https://out.test/x/abroad/`, play: 'value' }); write(path.join(p.at, 'tools/look.mjs'), 'open(`${dir}/joined/index.html`)');
+        age(); const l = p.wb('clean'); is('同名的旧网页：报告的登记、批注、网址、源稿的文件夹提到的是报告，不算有人在用', builds(l) === 'free', `${builds(l)}\n${l.out}`);
+        is('提到的真是那份旧网页的，照旧算在用：设置里列着、demos/ 下的路径、别的端口、别处的网址、网页旁边的图和别的网页、带面板或并排打开、说不清的、还没搬走的老报告；能玩的那一版只是和报告同名，也算，能在上面写批注的也一样', l.ok && NAMES.slice(1).every((n) => !l.out.includes(`demos/${n}`)), l.out);
+        // its old address goes on to the report, also when the page is gone; a build that can be played opens as it is
+        p.set((c) => c.demos.push({ id: 'value', name: '能玩的' }, { id: 'x1', name: '换了文件夹的', from: 'panel' })); await opened(p); const to = async (n, at = '/') => { const r = await call(at, { headers: { host: `${n}.localhost:${port}` } }); return `${r.code} ${String(r.body)}`; }; const on = (t, n) => t.startsWith('200') && t.includes(`/#/play/${n}`) && !t.includes('旧网页'); write(lib('demos/free/comps/a.html'), '旁边的一页'); const [still, listed, plays, from, near] = [await to('free'), await to('listed'), await to('value'), await to('panel'), await to('free', '/comps/a.html')]; remove(lib('demos/free')); const gone = await to('free'); const none = await to('nothing'); const [picture, left] = [await to('free', '/a.png'), await to('free', '/comps/a.html')]; await shut(p);
+        is('以前的地址带到报告那里，旧网页删了也一样；它旁边的网页还在就打开那一页；设置里能玩的那一版照样打开自己；没有的还是没有', on(still, 'free') && on(gone, 'free') && on(left, 'free') && near === '200 旁边的一页' && on(listed, 'listed') && plays === `200 ${old('value')}` && from === `200 ${old('panel')}` && none.startsWith('404') && picture.startsWith('404'), [still, gone, listed, plays, from, none, picture, near, left].map((x) => x.slice(0, 80)).join('\n'));
+        // another project takes from the same library: what it says of that name is not about a report of ours
+        write(lib('demos/free/index.html'), old('free')); remove(lib('检查')); p.wb('clean', '--alone'); age(); const l2 = p.wb('clean'); const away = p.wb('clean', listOf(l2), String(onList(l2).find((x) => x.name === 'free')?.n), '--yes'); const l3 = p.wb('clean'); is('旧网页挪进回收处以后，报告自己的登记不会又把它叫回来', away.ok && lying().length === 1 && l3.ok && !l3.out.includes('放回来了'), away.out + l3.out); p.wb('clean', listOf(l2), '--back');
+        const twin = project(); twin.set((c) => (c.library = p.library)); twin.wb('size'); age(); const both = p.wb('clean'); card(twin.at, 'theirs', { about: `http://free.localhost:${port}/` }); const theirs = p.wb('clean');
+        is('别的项目也用这个素材库：自己写的还分得清；别的项目写到这个名字，就算在用', builds(both) === 'free' && theirs.ok && !builds(theirs), both.out + theirs.out);
     },
     async '回收处和别的命令'() {
         const p = project({ git: true }); const { lib, index, spots, sign, add, there, age, goods, at, lying } = stock(p); sign();
@@ -1548,7 +1737,7 @@ process.stdout.write(JSON.stringify(out)); process.exit(0);`;
         const no = p.wb('clean', n, at(l2, mineA), '--yes'); is('有没写来处的，一样也挪不走，说去问用户', !no.ok && no.out.includes('--alone') && no.out.includes('什么也没动') && [mineA, mineB, theirs, lost].every(there) && !lying().length, no.out);
         const said = p.wb('clean', '--alone'); const yes = p.wb('clean', n, at(l2, mineA), '--yes'); is('用户说了没有别的项目在用，才挪得走', said.ok && yes.ok && !there(mineA) && [mineB, lost].every(there) && lying().length === 1, said.out + yes.out);
         const later = add('后来又冒出来的', { by: undefined }, 'png', '又一张', path.join(top, '桌面')); const l3 = p.wb('clean'); const stop = p.wb('clean', listOf(l3), at(l3, mineB), '--yes'); is('说过以后又有没写来处的进来：再停下来问', !stop.ok && stop.out.includes('--alone') && there(mineB) && there(later), stop.out);
-        const del = (older(lying()[0], 31), p.wb('clean', lying()[0], '--delete')); is('真删之前也一样要问清楚', !del.ok && del.out.includes('--alone') && lying().length === 1, del.out);
+        const del = (older(lying()[0], 31), p.wb('clean', lying()[0], '--delete', ...DAY)); is('真删之前也一样要问清楚', !del.ok && del.out.includes('--alone') && lying().length === 1, del.out);
         p.wb('clean', '--alone'); const stray = 'originals/ab/abcdabcdabcdabcd.png'; write(lib('demos/放进来的/index.html'), '手工放的'); write(lib(stray), '索引里没有的'); age(); const l4 = p.wb('clean'); const both = [at(l4, 'demos/放进来的'), at(l4, stray)]; const hand = p.wb('clean', listOf(l4), ...both, at(l4, mineB), '--yes'); is('手工放进去的试玩版、索引里没有的文件：看不出是谁的，只拦它们自己，说为什么', hand.ok && fs.existsSync(lib('demos/放进来的/index.html')) && fs.existsSync(lib(stray)) && !there(mineB) && hand.out.includes('不是用 wb demo 收进来的') && hand.out.includes('索引里没有它'), hand.out);
         p.wb('clean', '--alone'); const then = p.wb('clean', listOf(l4), ...both, '--yes'); is('问过用户以后，它们也挪得走，放回来还是问过的', then.ok && !fs.existsSync(lib(stray)) && !fs.existsSync(lib('demos/放进来的')) && p.wb('clean', listOf(l4), '--back').ok && [stray, 'demos/放进来的'].every((x) => fs.existsSync(lib(x)) && index().marks[x]), then.out);
     },
@@ -1586,7 +1775,7 @@ process.stdout.write(JSON.stringify(out)); process.exit(0);`;
         const far = ['demos/../../外面的', 'demos/..', 'demos/a/../../../外面的', 'originals/../../外面的.png', '../外面的', 'snapshots/../../外面的.html'].map((key, i) => [key, `abcde${i}-1`]); for (const [key, code] of far) write(lib('recycle', code, 'what.json'), { key, kind: '试玩版', name: 'x', bytes: 1, at: Date.now() - 40 * 864e5 }), write(path.join(lib('recycle', code, 'files'), key, 'x.txt'), '里面的'); const before = treeOf(p.root); const [bring, drop] = ['--back', '--delete'].map((how) => far.map(([, code]) => p.wb('clean', code, how)));
         is('回收处的说明被改成指到外面：看不懂，不放回，也不删', [...bring, ...drop].every((r) => !r.ok && r.out.includes('回收处没有')) && treeOf(p.root) === before && !fs.existsSync(path.join(p.root, '外面的')), [...bring, ...drop].map((r) => r.out).join('')); for (const [, code] of far) remove(lib('recycle', code));
         // a note in there that nobody can read
-        write(lib('recycle/abcdef-1/what.json'), '{"key": "'); write(lib('recycle/abcdef-1/files/x.png'), '图'); write(lib('recycle/别的东西/a.txt'), '字'); const odd = p.wb('clean', '--back'); const r = p.wb('clean', 'abcdef-1', '--delete'); is('回收处里看不懂的：说一声，不动它', odd.ok && odd.out.includes('abcdef-1') && odd.out.includes('别的东西') && !r.ok && fs.existsSync(lib('recycle/abcdef-1/files/x.png')) && fs.existsSync(lib('recycle/别的东西/a.txt')), odd.out + r.out);
+        write(lib('recycle/abcdef-1/what.json'), '{"key": "'); write(lib('recycle/abcdef-1/files/x.png'), '图'); write(lib('recycle/别的东西/a.txt'), '字'); const odd = p.wb('clean', '--back'); const r = p.wb('clean', 'abcdef-1', '--delete', ...DAY); is('回收处里看不懂的：说一声，不动它', odd.ok && odd.out.includes('abcdef-1') && odd.out.includes('别的东西') && !r.ok && fs.existsSync(lib('recycle/abcdef-1/files/x.png')) && fs.existsSync(lib('recycle/别的东西/a.txt')), odd.out + r.out);
     },
     // The same, by itself: at every single file it touches, the way a power cut would. (halfway.mjs)
     async '停在每一步'() {
@@ -1611,15 +1800,15 @@ process.stdout.write(JSON.stringify(out)); process.exit(0);`;
         p.env.NODE_OPTIONS = `--import=${pathToFileURL(stuck).href}`; const pair = p.wb('clean', listOf(l3), at(l3, x), at(l3, y), '--yes'); delete p.env.NODE_OPTIONS; const its2 = lying().find((c) => c === `${listOf(l3)}-${at(l3, y)}`);
         is('共用一张预览的两样，有一样挪不动：它的原图和预览都还在，另一样也带着预览走', pair.ok && +at(l3, x) < +at(l3, y) && pair.out.includes('没挪动：有程序正开着它') && spots(x).every((f) => fs.existsSync(f)) && index().assets[x] && !index().assets[y] && its2 && spots(y).every((f) => fs.existsSync(lib('recycle', its2, 'files', path.relative(p.library, f)))), pair.out);
         // needed again, and it cannot be moved back just now
-        p.set((x) => (x.demos = [{ id: 'old-one', name: '旧版' }])); older(old, 31); older(its(all[2]), 31); const no = p.wb('clean', old, its(all[2]), '--delete'); is('又有人在用、可是放不回去的：不删，说是谁在用；一起点的另一样照删', no.ok && no.out.includes('又有人在用了') && fs.existsSync(path.join(inside, 'index.html')) && !lying().includes(its(all[2])) && no.out.includes('真的删掉了 1 样'), no.out);
+        p.set((x) => (x.demos = [{ id: 'old-one', name: '旧版' }])); older(old, 31); older(its(all[2]), 31); const no = p.wb('clean', old, its(all[2]), '--delete', ...DAY); is('又有人在用、可是放不回去的：不删，说是谁在用；一起点的另一样照删', no.ok && no.out.includes('又有人在用了') && fs.existsSync(path.join(inside, 'index.html')) && !lying().includes(its(all[2])) && no.out.includes('真的删掉了 1 样'), no.out);
         const list = p.wb('clean'); await free(); const last = p.wb('clean');
         is('列清单也不卡住：说哪一样没理顺；松开以后，下一次就放回原处', list.ok && list.out.includes('没理顺') && list.out.includes('old-one') && last.ok && fs.existsSync(lib('demos/old-one/index.html')) && !lying().includes(old), list.out + last.out);
         // somebody still looks into the folder when it is to be deleted, and leaves a moment later
         const l4 = (p.set((x) => (x.demos = [])), age(), p.wb('clean')); p.wb('clean', listOf(l4), at(l4, 'demos/old-one'), '--yes'); const soon = `${listOf(l4)}-${at(l4, 'demos/old-one')}`; older(soon, 31); const what = lib('recycle', soon, 'what.json'); const peek = spawn(process.execPath, ['-e', `const fs=require('fs');console.log(1);setTimeout(()=>process.exit(),60000);setInterval(()=>{let v={going:1};try{v=JSON.parse(fs.readFileSync(${JSON.stringify(what)},'utf8'))}catch{}if(v.going)setTimeout(()=>process.exit(),300)},10)`], { cwd: lib('recycle', soon, 'files/demos/old-one'), stdio: ['ignore', 'pipe', 'ignore'] }); await new Promise((ok) => peek.stdout.once('data', ok));
-        const del = p.wb('clean', soon, '--delete'); is('真删的那一刻有程序还开着它、马上就关：等一下再删，删得干净', del.ok && !lying().includes(soon), del.out);
+        const del = p.wb('clean', soon, '--delete', ...DAY); is('真删的那一刻有程序还开着它、马上就关：等一下再删，删得干净', del.ok && !lying().includes(soon), del.out);
         // a file of it is deleted, but somebody still looks at it: to Windows its folder is not empty yet
         const busy = path.join(p.root, 'busy.mjs'); write(busy, `import fs from 'node:fs';const r=fs.rmdirSync;fs.rmdirSync=(d)=>{if(/files/.test(d))throw Object.assign(new Error('ENOTEMPTY: x'),{code:'ENOTEMPTY'});return r(d)};`); older(its(all[3]), 31);
-        p.env.NODE_OPTIONS = `--import=${pathToFileURL(busy).href}`; const some3 = p.wb('clean', its(all[3]), '--delete'); delete p.env.NODE_OPTIONS; const rest = lying().includes(its(all[3])); p.wb('clean'); const noted = fs.readFileSync(lib('cleanup/deleted.jsonl'), 'utf8').split('\n').filter((x) => x.includes(all[3])).length;
+        p.env.NODE_OPTIONS = `--import=${pathToFileURL(busy).href}`; const some3 = p.wb('clean', its(all[3]), '--delete', ...DAY); delete p.env.NODE_OPTIONS; const rest = lying().includes(its(all[3])); p.wb('clean'); const noted = fs.readFileSync(lib('cleanup/deleted.jsonl'), 'utf8').split('\n').filter((x) => x.includes(all[3])).length;
         is('删到一半被占着：说有程序正开着它；下一次接着删完，只记一笔', some3.out.includes('没删：有程序正开着它') && rest && !lying().includes(its(all[3])) && noted === 1, `${some3.out}\n记了 ${noted} 笔`);
     },
     // A copy of a whole project that somebody puts into the library names everything that project ever used

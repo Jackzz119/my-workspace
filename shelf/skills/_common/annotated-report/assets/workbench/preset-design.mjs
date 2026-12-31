@@ -8,17 +8,20 @@ export default {
     words: { find: '找名字、状态或 A-3', findIn: '找设计稿', group: '哪一类', now: '这一期就改', next: '记到下一期', put: '放到下一期', into: '做进产品', whether: '做没做进产品' },
     slots: { ...slots, model, layers, concept: '说明' },
     approve: true,
-    states: [{ id: 'drawing', name: '在画', tone: 'live' }, { id: 'choosing', name: '等你选', tone: 'you' }, { id: 'settled', name: '定稿了', tone: 'ok' }, { id: 'built', name: '做出来了', tone: 'ok' }],
-    byHand: ['drawing', 'settled', 'built'],
+    states: [{ id: 'drawing', name: '在画', tone: 'live' }, { id: 'choosing', name: '等你选', tone: 'you' }, { id: 'settled', name: '定稿了', tone: 'ok' }, { id: 'built', name: '做出来了', tone: 'ok' }, { id: 'chosen', name: '选中了', tone: 'ok' }, { id: 'passed', name: '没选中' }, { id: 'again', name: '下一期重做' }],
+    byHand: ['chosen', 'passed', 'drawing', 'settled', 'built', 'again'],
+    over: ['passed', 'again'],
     byHandWhy: '等不等用户选，看最后一次比稿选了没有',
     tones: [['^(验过|你认可)', 'ok'], ['^(在|做进|自测|比稿)', 'live'], ['^没写清$', 'bad']],
-    final: '^(settled|built)$',
+    final: '^(settled|built|passed|again)$',
     stateOf(card, { issues, there, approved }) {
+        if (!approved && this.over.includes(card.state)) return card.state;
         if (issues.some((k) => k.when === 'now')) return 'drawing';
         const pitch = card.pitches?.at(-1);
         if (pitch && !pitch.options?.some((o) => o.won)) return 'choosing';
         if (there || card.state === 'built') return 'built';
-        return approved || pitch || card.state === 'settled' ? 'settled' : 'drawing';
+        if (approved || card.state === 'settled') return 'settled';
+        return card.state === 'chosen' ? 'chosen' : pitch ? 'settled' : 'drawing';
     },
     steps: [['验过', 100], ['自测过', 80], ['做进产品了', 60], ['定稿了', 40], ['比稿中', 20], ['没开始', 0]],
     says: [[/自测过|^做完/, '自测过'], [/接好|接进|做进|已合/, '做进产品了'], [/定稿|终稿/, '定稿了'], [/比稿/, '比稿中']],

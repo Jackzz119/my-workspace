@@ -2,12 +2,12 @@
 // What the reader then names, number by number, goes into the recycle place (recycle.mjs), and only what lay there for a month
 // can be deleted, named one by one again. Nothing is moved as long as something cannot be seen: a card that is broken
 // half-way, or a project whose workbench is from before projects signed in here, may name the very thing that would go.
-import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { WEEK, unused, usedFiles } from './editions.mjs';
-import { FILM, folderMB, libraryMB, locked, originalPath, patient, previewPath, readIdle, readIndex, readJson, recyclePath, samePlace, writeIdle, writeIndex, writeJson, writeText } from './lib.mjs';
+import { branchesWith, eachFile, filesAt, git, isCut, movedTo, once, opens, pasts, readAll, sinceLeft, standing, stashes, takesBack } from './branches.mjs';
+import { WEEK, reportsOf, unused, usedFiles } from './editions.mjs';
+import { FILM, backupDir, folderMB, homeOf, libraryMB, locked, originalPath, patient, previewPath, readIdle, readIndex, readJson, recyclePath, samePlace, writeIdle, writeIndex, writeJson, writeText } from './lib.mjs';
 import { REST, binsIn, bringBack, deleteBin, inPlace, isAsset, noLinks, placesOf, putAway, settle, soundIndex } from './recycle.mjs';
 
 const MB = 2 ** 20;
@@ -46,20 +46,44 @@ const anyBuild = (library) => {
     const all = [...forms.keys()].sort((a, b) => b.length - a.length).map((f) => f.replace(/\W/g, '\\$&'));
     return { forms, find: new RegExp(all.length ? `["'\`/\\\\](${all.join('|')})(?![\\w-])` : '(?!)', 'gi') };
 };
+// A report's page used to be kept as a build, and the old one may still lie under the report's own name. It was made by
+// ../build-report.mjs: the list of its contents is in it, and the layer for notes. (A build that only goes by the same name
+// has no such list, even where notes can be written on it.) Whoever writes that name mostly means the report: its line in
+// the notes, its address (the old one leads there too, see server.mjs), a folder with what it was made from. A path through
+// demos/ means the build, and so do a file beside the page, an address somewhere else, and whatever says neither.
+const OLD_PAGE = [/<nav class="toc"/, /<script\b[^>]*\sdata-annotate(?=[\s=>])/i];
+// words may follow an address at once, and in Chinese no space tells them apart. After a slash they may as well be the name
+// of a file, unless they begin with a mark, as no name does
+const FRONT = /^(?:[\x80-\xff][^./]*|\/(?:index\.html(?:[\x80-\xff][^./]*)?|(?:\xe3\x80|\xef\xbc|\xe2\x80)[^./]*)?)?[.,;:!]*$/;
+const ofReport = (text, at, end, port) => {
+    const [before, after] = [text.slice(Math.max(0, at - 200), at), text.slice(end, end + 200)].map((s) => s.replace(/\\\//g, '/'));
+    if (/(?:^|\W)demos\W{1,8}$/i.test(before)) return false;
+    const beside = /#\/play\/([^\s"'`()<>]*)$/.exec(before)?.[1];
+    if (beside !== undefined) return !beside && !after.startsWith('/'); // side by side with another, or with its panel: only a build is opened so
+    if (/(?:^|\W)(?:reports?\W{1,8}|r\/)$/i.test(before) || /^["'`]\s*:/.test(after)) return true;
+    const own = /^\.localhost:(\d+)([^\s"'`()<>\\?#]*)(\(?)/.exec(after);
+    if (own) return own[1] === String(port) && !own[3] && FRONT.test(own[2]);
+    return /[^ \t\r\n"'`/\\.:}][/\\]+$/.test(before) && !/https?:\/\/[^\s"'`()<>]*$/i.test(before);
+};
 // a note from before notes said which pictures they are on has at least the name of what it was written on, at the end of its place
 const PLACE = /"addr":\s*"(?:[^"\\]|\\.)*?([^"/\\]+)"/g;
 const bare = (name) => name.split(' \u00c2\u00b7 ').at(-1).replace(/\.\w+$/, ''); // read byte by byte, 「 · 」 looks like this: what is before it is where the picture was found
 const equal = (a, b) => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
 const isThing = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+// What stands where in a file, one line of text at a time. The way there goes by what the things on a list are called, not by
+// how many come before them: when one is taken off, the next one did not come in its place.
+const spotsOf = (text) => {
+    const all = [];
+    const go = (v, way, key) => {
+        if (typeof v === 'string') all.push([way, `${JSON.stringify(key)}:${JSON.stringify(v)}`]);
+        else if (Array.isArray(v)) v.forEach((x, i) => go(x, `${way}/${x?.id ?? x?.name ?? i}`, key));
+        else if (isThing(v)) for (const [k, x] of Object.entries(v)) go(x, `${way}/${k}`, k);
+    };
+    try { go(JSON.parse(text), '', ''); } catch {} // a text in one piece
+    return all;
+};
 
 // ---- who takes from this library ----
-const git = (dir, args, input = '') => {
-    try {
-        return execFileSync('git', ['-C', dir, '--literal-pathspecs', ...args], { input, windowsHide: true, maxBuffer: 2 ** 30, env: { ...process.env, LC_ALL: 'C' }, stdio: ['pipe', 'pipe', 'pipe'] });
-    } catch (err) {
-        throw new Error(err.code === 'ENOENT' ? '这台电脑上找不到 git，看不了别的分支还要哪些' : `${dir}：${String(err.stderr || err.message).trim().split('\n')[0]}`);
-    }
-};
 // Where a project is: its repository and its folder in there, so that every worktree and branch of it is found; or just the folder.
 const inRepo = (dir) => fs.existsSync(path.join(dir, '.git')) || (dir !== path.dirname(dir) && inRepo(path.dirname(dir)));
 const address = (root) => {
@@ -167,21 +191,36 @@ const wrongIn = (rel, text) => {
     }
 };
 const BROKEN = '坏了，读不全，不知道它还要哪些素材。先把它修好（git 里有好的那一版就取回来），再来';
-// In the data of every project that takes from this library, in each of its worktrees and at the end of each of its branches;
-// in the reader's notes and the copies of them; in reports; in what the page plays back; in documents that are kept
-// themselves. What cannot be read may be the very one that needs it: then this throws, and there is no list.
-export function inUse(data) {
+// where a project's workbench is opened: the one folder its repository remembers, or any that signed in, when it never was
+const openedIn = (roots) => [...new Set(roots.filter(there).map((root) => { try { return homeOf(root) || root; } catch { return root; } }))];
+// In the data of every project that takes from this library, in each of its worktrees and at the end of each of its branches
+// (but for those that no longer count, see branches.mjs: what only they name is in `old`); in the reader's notes and the
+// copies of them; in reports; in what the page plays back; in documents that are kept themselves. What cannot be read may be
+// the very one that needs it: then this throws, and there is no list.
+const KINDS = ['named', 'builds', 'written']; // a number; the folder of a build; what a note is on, by its name. Each with where it was found
+export function inUse(data, { now = Date.now() } = {}) {
     const { library } = data;
-    // number → where; folder of a build → where; names of what notes are on
-    const names = ({ named, builds, written } = {}) => ({ named: new Map(named), builds: new Map(builds), written: new Set(written) });
-    const all = names();
+    const names = (from = {}) => Object.fromEntries(KINDS.map((kind) => [kind, new Map(from[kind])]));
+    const [all, old] = [names(), names()];
     const build = anyBuild(library);
+    const { bins } = binsIn(library);
     const looked = [];
-    const hear = (raw, where, { named, builds, written } = all) => {
+    let made = 0; // when the last commit anywhere was made
+    // the reports of this project that go by the name of a build and no longer need its page. `ours`: written in this project,
+    // so that such a name in it can mean its report; in a text of nobody knows whom only as long as nobody else is here
+    const isPage = (dir) => { try { const page = fs.readFileSync(path.join(dir, 'index.html'), 'latin1'); return OLD_PAGE.every((it) => it.test(page)); } catch { return false; } };
+    const onlyPage = (d) => [...buildsOf(library).filter((x) => x === d).map((x) => path.join(library, 'demos', x)), ...bins.filter((b) => b.key === `demos/${d}`).map((b) => path.join(b.dir, 'files', b.places[0]))].every(isPage);
+    const both = new Set(reportsOf(data).filter((r) => build.forms.has(r.id) && !r.editions.some((e) => e.old) && onlyPage(r.id)).map((r) => r.id));
+    let single = false;
+    // a report from before, in the notes or in a copy of them, has its page there still
+    const unmoved = (raw) => { try { return /"old"\s*:\s*true/.test(raw) ? Object.entries(JSON.parse(raw).reports).filter(([, r]) => r.editions.some((e) => e.old)).map(([id]) => id) : []; } catch { return [...both]; } };
+    const hear = (raw, where, { named, builds, written } = all, ours = single) => {
+        const other = ours && !/(^|[ /])workbench\.json$/.test(where) ? new Set(both) : new Set(); // those whose name can mean the report here; in the settings it is the build's
+        if (other.size) for (const id of unmoved(raw)) other.delete(id);
         for (const text of readings(raw)) {
             for (const n of text.match(NUMBER) || []) if (!named.has(n.toLowerCase())) named.set(n.toLowerCase(), where);
-            for (const [, f] of text.matchAll(build.find)) for (const d of build.forms.get(f.toLowerCase()) || []) if (!builds.has(d)) builds.set(d, where);
-            for (const [, w] of text.matchAll(PLACE)) written.add(bare(w));
+            for (const m of text.matchAll(build.find)) for (const d of build.forms.get(m[1].toLowerCase()) || []) if (!builds.has(d) && !(other.has(d) && ofReport(text, m.index + 1, m.index + m[0].length, data.config.port || 5180))) builds.set(d, where);
+            for (const [, w] of text.matchAll(PLACE)) written.set(bare(w), where);
         }
     };
     const read = (file) => {
@@ -211,7 +250,7 @@ export function inUse(data) {
             }
         }
     };
-    const from = (where) => (text, file) => hear(text, `${where} 的 ${path.posix.basename(file)}`);
+    const from = (where, ours) => (text, file) => hear(text, `${where} 的 ${path.posix.basename(file)}`, all, single || (typeof ours === 'function' ? ours(file) : ours));
 
     // the projects: those that signed in, those that left copies of notes or reports here before there was a record, and
     // those that only took things in
@@ -240,55 +279,89 @@ export function inUse(data) {
     }
     if (lost.length) throw new Error(`这几个地方也用这个素材库，现在读不到，不知道它们还要哪些：\n${[...new Map(lost.map(([name, root]) => [root, `  ${root}${name ? `（${name}）` : ''}`])).values()].join('\n')}\n先把它们找回来，或者问用户。用户确定哪个不要了，跑 wb clean --gone <路径> 再来`);
 
-    for (const [root, name] of folders) walk(root, from(name), { whole: true }), looked.push(`${name}：1 个文件夹`);
-    for (const { repo, at, name } of repos.values()) {
-        const trees = String(git(repo, ['worktree', 'list', '--porcelain'])).split('\n\n').filter((t) => /^worktree /.test(t.trimStart())).map((t) => ({ dir: /^worktree (.+)$/m.exec(t)[1], bare: /^bare$/m.test(t), held: /^locked/m.test(t) }));
+    const { assets } = readIndex(library);
+    const known = new Set(Object.keys(assets).map((id) => id.slice(0, 16)));
+    single = folders.size + repos.size === 1;
+    const me = address(path.resolve(data.root));
+    for (const [root, name] of folders) walk(root, from(name, root === me.root), { whole: true }), looked.push(`${name}：1 个文件夹`);
+    const kept = []; // branches nobody goes to any more, that still count because of something of their own
+    for (const { repo, at, name, root, roots = [root] } of repos.values()) {
+        const ours = repo === me.repo && at === me.at;
+        const opened = openedIn(ours ? [data.root, ...roots] : roots);
+        const its = standing(repo, at, { opened, also: ours ? [data.root, data.home, data.here].filter(Boolean) : [] }, now);
+        made = Math.max(made, its.made);
         let n = 0;
-        for (const t of trees.filter((x) => !x.bare)) {
-            const dir = path.join(t.dir, at);
-            if (fs.existsSync(dir)) walk(dir, from(`${name}（${path.basename(t.dir)}）`), { whole: true }), n++;
+        const away = [];
+        const moved = movedTo(repo, its.without, library);
+        for (const t of its.trees) {
+            const dirs = [at, ...[...moved].filter(([, ids]) => ids.includes(t.head)).map(([dir]) => dir)].map((dir) => path.join(t.dir, dir)).filter((dir) => fs.existsSync(dir));
+            for (const dir of dirs) walk(dir, from(`${name}（${path.basename(t.dir)}）`, ours), { whole: true });
+            if (dirs.length) n++;
             // taken away, its branch is still read below; locked, it may only be away for now
-            else if (t.held && !fs.existsSync(t.dir)) throw new Error(`${t.dir}：${name} 的这个工作区锁着，现在读不到`);
-        }
-        const refs = String(git(repo, ['for-each-ref', '--format=%(refname)'])).split('\n').filter(Boolean);
-        const stashed = refs.includes('refs/stash') ? String(git(repo, ['log', '-g', '--format=%H %P', 'refs/stash', '--'])).split(/\s+/).filter(Boolean) : [];
-        const files = new Map(String(git(repo, ['rev-list', '--objects', '--no-walk', '--all', '--stdin'], [...stashed, '--', at || '.'].join('\n') + '\n')).split('\n').filter((l) => l.includes(' ')).map((l) => [l.slice(0, l.indexOf(' ')), l.slice(l.indexOf(' ') + 1)]));
-        const sizes = files.size ? String(git(repo, ['cat-file', '--batch-check'], [...files.keys()].join('\n') + '\n')).split('\n').map((l) => l.split(' ')) : [];
-        const bad = sizes.find(([, kind]) => kind === 'missing');
-        if (bad) throw new Error(`${repo}：读不出 ${files.get(bad[0])}`);
-        // which of the branches, for somebody who has to put it right
-        const on = (hash, file) => { const at = String(git(repo, ['cat-file', '--batch-check=%(objectname)'], refs.map((r) => `${r}:${file}`).join('\n') + '\n')).split('\n'); const some = refs.filter((_, i) => at[i] === hash).map((r) => r.replace(/^refs\/(heads|remotes|tags)\//, '')); return some.length ? `分支 ${some.slice(0, 3).join('、')}${some.length > 3 ? ` 等 ${some.length} 条` : ''}` : '一份先存起来的改动（git stash）'; };
-        const some = []; // so many at a time: a few megabytes each
-        for (const [hash, kind, size] of sizes) if (kind === 'blob') (some.at(-1)?.n < 2 ** 25 ? some.at(-1) : (some.push({ n: 0, list: [] }), some.at(-1))).list.push(hash), (some.at(-1).n += +size);
-        for (const { list } of some) {
-            const out = git(repo, ['cat-file', '--batch'], list.join('\n') + '\n');
-            for (let i = 0; i < out.length; ) {
-                const end = out.indexOf(10, i);
-                const [hash, , size] = out.toString('latin1', i, end).split(' ');
-                const text = out.toString('latin1', end + 1, end + 1 + +size);
-                const file = files.get(hash);
-                const wrong = wrongIn(at ? file.slice(at.length + 1) : file, text);
-                if (wrong) throw new Error(`${name} 的 ${file}（在${on(hash, file)}上）${BROKEN}（${wrong}）`);
-                hear(text, `${name} 某条分支上的 ${file}`);
-                i = end + 2 + +size;
+            else if (!opens(t.dir)) {
+                if (t.held) throw new Error(`${t.dir}：${name} 的这个工作区锁着，现在读不到`);
+                away.push(t.dir);
             }
         }
-        looked.push(`${name}：${n} 个工作区，${refs.length} 条分支`);
+        const seen = new Set();
+        eachFile(repo, at, [...its.ids, ...stashes(repo, its.refs, its.trees)], (text, file, hash) => {
+            const wrong = wrongIn(at ? file.slice(at.length + 1) : file, text);
+            if (wrong) throw new Error(`${name} 的 ${file}（在${branchesWith(repo, its.refs, hash, file)}上）${BROKEN}（${wrong}）`);
+            hear(text, `${name} 某条分支上的 ${file}`, all, single || ours);
+        }, seen);
+        for (const [dir, ids] of moved) eachFile(repo, dir, ids, (text, file) => hear(text, `${name} 某条分支上的 ${file}`, all, single || ours), seen);
+
+        // What only old branches name, place by place. The main branch settled it when it had that in the same place of the
+        // same file, as the branch left or since, and then put something there that was new to that file. What it never took
+        // over, or took off again with nothing new in its place, still counts: that may be to come.
+        const said = new Map(); // the number of a content → what it names, and what each place in it names
+        const learn = (files) =>
+            readAll(repo, new Map(files.filter((f) => f.hash && !said.has(f.hash)).map((f) => [f.hash, f.file])), (text, file, hash) => {
+                const hears = (part) => { const found = names(); hear(part, file, found, single || ours); return found; };
+                said.set(hash, { ...hears(text), spots: spotsOf(text).map(([way, part]) => [way, hears(part)]).filter(([, found]) => KINDS.some((kind) => found[kind].size)) });
+            });
+        const has = (f, kind, x) => !!said.get(f.hash)?.[kind].has(x);
+        const spots = (f, kind, x) => said.get(f.hash).spots.filter(([, found]) => found[kind].has(x)).map(([way]) => way);
+        const theirs = filesAt(repo, at, its.left).filter((f) => !seen.has(f.hash));
+        learn(theirs);
+        const apart = theirs.flatMap((f) => KINDS.flatMap((kind) => [...said.get(f.hash)[kind].keys()].filter((x) => !all[kind].has(x)).map((x) => ({ ...f, kind, x }))));
+        const past = apart.length && !isCut(repo) ? pasts(repo, at, its.trunks, new Set(apart.map((f) => f.file))) : [];
+        learn(past.flatMap(({ was }) => [...was].flatMap(([file, list]) => list.map(({ hash }) => ({ hash, file })))));
+        const [since, back] = [once((t, id) => sinceLeft(repo, t, id)), once((id) => takesBack(repo, id))];
+        const settled = (f) =>
+            past.length > 0 &&
+            past.every(({ t, was }) => {
+                const { kind, x } = f;
+                const list = was.get(f.file) || [];
+                const last = list.findIndex((v) => has(v, kind, x));
+                const gone = list[last - 1]; // the step that let go of it
+                // it was never there, or was gone again before the branch left; the whole file went; it says that it takes back
+                if (last < 1 || !since(t, f.r.id).has(gone.id) || !gone.hash || back(gone.id)) return false;
+                const isNew = (y) => !list.slice(last).some((v) => has(v, kind, y));
+                const [wanted, stood] = [spots(f, kind, x), spots(list[last], kind, x)];
+                return wanted.length > 0 && wanted.every((way) => stood.includes(way)) && stood.every((way) => said.get(gone.hash).spots.some(([at, found]) => at === way && [...found[kind].keys()].some(isNew)));
+            });
+        const open = apart.filter((f) => !settled(f));
+        for (const [list, into] of [[open, all], [apart, old]]) for (const { file, kind, x } of list) if (!all[kind].has(x) && !into[kind].has(x)) into[kind].set(x, `旧分支上的 ${file}`);
+        for (const r of its.left) r.open = new Set(open.filter((f) => f.r === r && (f.kind === 'builds' || known.has(f.x))).map((f) => `${f.kind} ${f.x}`)).size;
+        const some = (list) => ((all) => `${all.slice(0, 5).join('、')}${all.length > 5 ? ` 等 ${all.length} 条` : ''}`)([...new Set(list.map((r) => r.name))]);
+        const not = [its.shots.n && `工具自己存的快照 ${its.shots.n} 份，在 ${its.shots.at.join('、')} 下`, its.left.length && `改动都并进去了、满 7 天没人动的旧分支 ${some(its.left)}`].filter(Boolean);
+        looked.push(`${name}：${n} 个工作区${away.length ? `（另有 ${away.length} 个在这台电脑上打不开，里面没提交的看不到：${away.slice(0, 3).join('、')}）` : ''}，${its.refs.length} 条分支${not.length ? `（不算：${not.join('；')}）` : ''}${its.unsure ? '，没认出哪条是主分支，旧分支也都算' : ''}`);
+        kept.push(...new Set([...its.kept.map((r) => `${r.name}（${r.why}）`), ...its.left.filter((r) => r.open).map((r) => `${r.name}（它提到的 ${r.open} 样，主分支没拿，或者只是拿掉、没换上新的）`)]));
     }
 
     // what the workbench keeps in the library besides: the copies of the notes, the reports' pages, snapshots
     for (const [name, where] of [['backups', '批注的备份'], ['reports', '报告'], ['snapshots', '总览快照和静态页']])
-        if (fs.existsSync(path.join(library, name))) walk(path.join(library, name), from(where), { only: (f) => TEXT.test(f) && !(name === 'reports' && /^(unused|used-by)\.json$/.test(f)) });
+        if (fs.existsSync(path.join(library, name))) walk(path.join(library, name), from(where, (file) => (name === 'backups' ? file.startsWith(`${path.basename(backupDir(data))}/`) : name === 'reports' && both.has(file.split('/')[0]))), { only: (f) => TEXT.test(f) && !(name === 'reports' && /^(unused|used-by)\.json$/.test(f)) });
     const played = shownDays(library).flatMap((e) => e.img || []);
     if (played.length) hear(played.join(' '), '「现在」页的回放');
     // a document that is needed needs what it names, and so on; one in the recycle place is needed when something names it
-    const { assets } = readIndex(library);
-    const documents = [...Object.entries(assets).filter(([id]) => TEXT.test(id)).map(([id, a]) => [id, a, originalPath(library, id)]), ...binsIn(library).bins.filter((b) => isAsset(b.key) && TEXT.test(b.key)).map((b) => [b.key, b.entry, path.join(b.dir, 'files', b.places[0])])];
+    const documents = [...Object.entries(assets).filter(([id]) => TEXT.test(id)).map(([id, a]) => [id, a, originalPath(library, id)]), ...bins.filter((b) => isAsset(b.key) && TEXT.test(b.key)).map((b) => [b.key, b.entry, path.join(b.dir, 'files', b.places[0])])];
     const opened = new Set();
-    const follow = () => {
+    const follow = (into = all) => {
         for (let more = true; more; ) {
             more = false;
-            for (const [id, a, file] of documents) if (!opened.has(file) && (all.named.has(id.slice(0, 16)) || onPurpose(a))) opened.add(file), (more = true), hear(read(file), `素材库里的「${a.name}」`);
+            for (const [id, a, file] of documents) if (!opened.has(file) && (into.named.has(id.slice(0, 16)) || (into === all && onPurpose(a)))) opened.add(file), (more = true), hear(read(file), `素材库里的「${a.name}」`, into);
         }
     };
     follow();
@@ -308,11 +381,11 @@ export function inUse(data) {
         else if (stat?.isFile() && isText(file)) put(read(file), name);
     }
     for (const its of byHand.values()) {
-        for (const k of ['named', 'builds']) for (const [x, where] of its[k]) if (!all[k].has(x)) all[k].set(x, where);
-        for (const x of its.written) all.written.add(x);
+        for (const kind of KINDS) for (const [x, where] of its[kind]) if (!all[kind].has(x)) all[kind].set(x, where);
     }
     follow();
-    return { ...all, sure, byHand, looked, who: [...new Set([...folders.values(), ...[...repos.values()].map((r) => r.name)])].sort((a, b) => (b === data.config.title) - (a === data.config.title)) };
+    follow(old);
+    return { ...all, sure, old, byHand, looked, kept, made, who: [...new Set([...folders.values(), ...[...repos.values()].map((r) => r.name)])].sort((a, b) => (b === data.config.title) - (a === data.config.title)) };
 }
 // what the workbench itself keeps right in the library; and what nobody names anything in, wherever it is
 const OURS = /^(originals|previews|demos|shells|cleanup|recycle|history|backups|reports|snapshots|(index|idle|used-by)\.json|history\.jsonl)$/;
@@ -358,19 +431,32 @@ function loose(library, use) {
     for (const key of strays(library)) if (free({ key })) out.push({ key, kind: '没登记的文件', name: path.posix.basename(key) });
     // a month old: nobody brings notes back from it any more
     if (has('snapshots')) for (const f of fs.readdirSync(path.join(library, 'snapshots'))) if (/^总览-\d{8}-\d{4}\.html$/.test(f)) out.push({ key: `snapshots/${f}`, kind: '总览快照', name: f, since: fs.statSync(path.join(library, 'snapshots', f)).mtimeMs, wait: 30 * 864e5 });
-    return out.map((x) => ({ ...x, bytes: placesOf(x.key).reduce((n, rel) => n + sizeOf(path.join(library, rel)), 0) }));
+    return out.map((x) => ({ ...x, ...(use.old && whereNamed(x, use.old) && { old: whereNamed(x, use.old) }), bytes: placesOf(x.key).reduce((n, rel) => n + sizeOf(path.join(library, rel)), 0) }));
 }
+// The last time anything was written down here, whoever did it. `seen` only goes up: whoever looks while the clock is behind
+// does not wipe out that it is.
+const lastSeen = (library) => {
+    const { seen, at, since: from } = readIdle(library);
+    const files = ['index.json', 'history.jsonl'].map((f) => fs.statSync(path.join(library, f), { throwIfNoEntry: false })?.mtimeMs);
+    // a workbench from before `seen` writes its record without it: then the days things were unused since still tell
+    return [seen, at, ...Object.values(from), ...Object.values(readJson(path.join(library, 'reports', 'unused.json'), {})), ...binsIn(library).bins.map((b) => b.at), ...files].reduce((t, x) => (Number.isFinite(x) && x > t ? x : t), 0);
+};
+// The time to count from: this computer's, but not before what was written down last. `today`: the reader said that the
+// clock is right, so what is written down for later was a mistake.
+const latest = (library, now, today) => (today ? now : Math.max(now, lastSeen(library)));
 // since when, as far as anybody looked; what is needed again is struck off, and starts over
-const since = (library, use, now) =>
+const since = (library, use, now, today) =>
     locked(library, () => {
         const idle = readIdle(library);
-        const all = loose(library, use).map((x) => ({ wait: WEEK, ...x, since: x.since ?? idle.since[x.key] ?? now }));
-        writeIdle(library, { at: now, first: idle.first ?? now, since: Object.fromEntries(all.filter((x) => x.kind !== '总览快照').map((x) => [x.key, x.since])) });
-        return { all, first: idle.first ?? now };
+        const start = latest(library, now, today);
+        const all = loose(library, use).map((x) => ({ wait: WEEK, ...x, since: x.since ?? Math.min(idle.since[x.key] ?? start, start) }));
+        const first = Math.min(idle.first ?? start, start);
+        writeIdle(library, { at: now, seen: start, first, since: Object.fromEntries(all.filter((x) => x.kind !== '总览快照').map((x) => [x.key, x.since])) });
+        return { all, first };
     });
 // one step, with everybody else kept out: this project's own commands, and everybody who takes from the library
 const step = (data, work) => data.one(() => locked(data.library, work));
-const reportFiles = (data, now) => unused(data, { now }).map(({ key, bytes: n, since: s }) => ({ key: `reports/${key}`, kind: '报告的图和短片', name: `${key.split('/')[0]} · ${key.split('/')[1]}`, bytes: n, since: s, wait: WEEK }));
+const reportFiles = (data, now, today) => unused(data, { now: latest(data.library, now, today) }).map(({ key, bytes: n, since: s }) => ({ key: `reports/${key}`, kind: '报告的图和短片', name: `${key.split('/')[0]} · ${key.split('/')[1]}`, bytes: n, since: s, wait: WEEK }));
 // Before anything is listed or moved: no folder leads out of the library, the index holds nothing strange, and whatever was
 // stopped half-way is in one place again
 const tidy = (data) => (noLinks(data.library), soundIndex(data.library), settle(data.library));
@@ -391,10 +477,10 @@ const takeUp = (data, use) => {
 };
 // Once a day while the project is read anyway, so that a list can say how long. What it cannot read is said when somebody cleans up.
 export function noteIdle(data, now = Date.now()) {
-    if (now - (readIdle(data.library).at || 0) < 20 * 36e5) return [];
+    if (Math.abs(now - (readIdle(data.library).at || 0)) < 20 * 36e5) return [];
     try {
         step(data, () => tidy(data));
-        const use = inUse(data);
+        const use = inUse(data, { now });
         const { back } = step(data, () => takeUp(data, use));
         since(data.library, use, now);
         return back;
@@ -405,21 +491,23 @@ export function noteIdle(data, now = Date.now()) {
 
 // ---- the list ----
 const listFile = (library, n, ext = 'json') => path.join(library, 'cleanup', `${n}.${ext}`);
-export function listUnused(data, { now = Date.now() } = {}) {
+export function listUnused(data, { now = Date.now(), today } = {}) {
     const { library } = data;
+    if (today) rightDay(today, now);
+    const slow = lastSeen(library);
     const wrong = step(data, () => tidy(data));
-    const use = inUse(data);
+    const use = inUse(data, { now });
     const { back, stuck } = step(data, () => takeUp(data, use));
     wrong.push(...stuck.map((b) => `${b.code}：${b.name}，又有人在用（${b.where}），没放回去：${b.why}`));
-    const { all, first } = since(library, use, now);
+    const { all, first } = since(library, use, now, today);
     // What nothing asks for but files somebody put into the library by hand. Whether those are still good for anything, only a person knows
     const held = use.byHand.size ? loose(library, use.sure).filter((x) => !x.stay && whereNamed(x, use)) : [];
     const holds = [...use.byHand].map(([at, its]) => ({ at, n: held.filter((x) => whereNamed(x, its)).length })).filter((h) => h.n).sort((a, b) => b.n - a.n);
     const names = new Map(Object.entries(readJson(path.join(data.home || data.root, 'notes.json'), {}).reports || {}).map(([id, r]) => [id, r.name || id]));
-    const items = [...all, ...reportFiles(data, now).map((x) => ({ ...x, name: x.name.replace(/^[^ ]+/, (id) => names.get(id) || id) }))].sort((a, b) => b.bytes - a.bytes);
+    const items = [...all, ...reportFiles(data, now, today).map((x) => ({ ...x, name: x.name.replace(/^[^ ]+/, (id) => names.get(id) || id) }))].sort((a, b) => b.bytes - a.bytes);
     for (const x of items) x.left = x.from ? fs.existsSync(x.from) : undefined; // is what it was taken from still there
     const go = groups(items.filter((x) => !x.stay && now - x.since >= x.wait)).flatMap(([, list]) => list); // numbered as the page has them, for somebody to say which may go
-    const out = { at: now, first, looked: use.looked, back, wrong, odd: unsigned(library), held, holds, who: use.who, go: go.map((x, i) => ({ n: i + 1, ...x })), soon: items.filter((x) => !x.stay && now - x.since < x.wait), stay: items.filter((x) => x.stay), ...inRecycle(library, now) };
+    const out = { at: now, first, late: !today && behind(now, Math.max(slow, use.made)), looked: use.looked, kept: use.kept, back, wrong, odd: unsigned(library), held, holds, who: use.who, go: go.map((x, i) => ({ n: i + 1, ...x })), soon: items.filter((x) => !x.stay && now - x.since < x.wait), stay: items.filter((x) => x.stay), ...inRecycle(library, now) };
     if (!items.length && !out.bins.length && !held.length) return out;
     // the same number is the same things under the same numbers, unused since the same day
     out.number = crypto.createHash('sha256').update((out.go.length ? out.go : [...items, ...out.bins]).map((x) => `${x.n} ${x.key} ${x.since} ${x.bytes}`).join('\n')).digest('hex').slice(0, 6);
@@ -448,20 +536,35 @@ export const letGo = (data, ids) =>
 // ---- what the reader said may go ----
 const ALONE = '用户说没有，跑 wb clean --alone 再来';
 const noStrangers = (library, { who }) => { const odd = unsigned(library); if (odd.n) throw new Error(`${strangers(odd, who)}。\n什么也没动。先问用户，${ALONE}`); return odd; };
+// How long a thing has lain there is worked out by this computer's clock, and nothing here can tell for certain that it is
+// wrong. So the day is asked of the reader before anything is deleted, and before anything is moved by a clock that is seen
+// to be behind: something here, or a commit of anybody's, is from a later day.
+export const dayHere = (now = Date.now()) => new Date(now).toLocaleDateString('sv');
+const behind = (now, seen) => seen - now > 864e5 && `这台电脑说今天是 ${dayHere(now)}，可是最近一次记录（素材库里的，或者 git 里的提交）写在 ${dayHere(seen)}：时钟多半慢了`;
+function rightDay(said, now) {
+    const day = Date.parse(said);
+    if (!/^\d{4}-\d\d-\d\d$/.test(said) || Number.isNaN(day) || new Date(day).toISOString().slice(0, 10) !== said) throw new Error('--today 后面写用户说的今天的日期，年-月-日，像 2026-01-31。什么也没动');
+    const off = Math.round(Math.abs(Date.parse(dayHere(now)) - day) / 864e5);
+    if (off > 1) throw new Error(`用户说今天是 ${said}，这台电脑以为是 ${dayHere(now)}，差 ${off} 天。放了多久是照电脑的时钟算的，现在算不准：先把电脑的时钟调对，再来。什么也没动`); // one day: it may be past midnight where only one of the two is
+}
 // Into the recycle place with what the reader named off that list, by its numbers there. Everything is looked at anew, with
 // everybody else kept out: what has been taken up since stays, and so does whatever else is on the list.
-export function moveOut(data, number, which, { now = Date.now() } = {}) {
+export function moveOut(data, number, which, { now = Date.now(), today } = {}) {
     const { library } = data;
+    if (today) rightDay(today, now);
     const list = /^[0-9a-f]{6}$/.test(number) && readJson(listFile(library, number), null);
     if (!list) throw new Error(`没有「${number}」这份清单。先跑 wb clean 列一份，给用户看过，再拿那个清单号来。什么也没动`);
     if (!list.numbered) throw new Error(`清单 ${number} 是旧版的工作台列的。再跑一次 wb clean，用新的清单号和编号。什么也没动`);
     const strange = which.filter((n) => !list.items.some((x) => String(x.n) === n));
     if (strange.length) throw new Error(`清单 ${number} 上没有：${strange.join('、')}。什么也没动`);
+    const onTime = (seen) => { const late = !today && behind(now, seen); if (late) throw new Error(`${late}。照它记下放进回收处的日子，以后会提早删。先把时钟调对；时钟没有错，就问用户今天几号，加上 --today <年-月-日> 再来。什么也没动`); };
+    onTime(Math.max(lastSeen(library), list.at || 0));
     return step(data, () => {
         tidy(data);
-        const use = inUse(data);
+        const use = inUse(data, { now });
+        onTime(use.made);
         const odd = noStrangers(library, use);
-        const still = new Map([...since(library, use, now).all, ...reportFiles(data, now)].map((x) => [x.key, x]));
+        const still = new Map([...since(library, use, now, today).all, ...reportFiles(data, now, today)].map((x) => [x.key, x]));
         const lying = new Map(binsIn(library).bins.map((b) => [b.key, b.code]));
         const kept = (x) => {
             const is = still.get(x.key);
@@ -472,9 +575,9 @@ export function moveOut(data, number, which, { now = Date.now() } = {}) {
             return odd.loose.includes(x.key) ? `${x.kind === '试玩版' ? '不是用 wb demo 收进来的' : '素材库的索引里没有它'}，看不出是谁的。先问用户还有没有别的项目在用这个素材库，${ALONE}` : '';
         };
         const asked = list.items.filter((x) => which.includes(String(x.n))).map((x) => ({ ...x, why: kept(x) }));
-        const got = putAway(library, asked.filter((x) => !x.why).map(({ n, why, ...x }) => ({ ...x, project: data.config.title, code: `${number}-${n}` })), now);
+        const got = putAway(library, asked.filter((x) => !x.why).map(({ n, why, ...x }) => ({ ...x, old: still.get(x.key).old, project: data.config.title, code: `${number}-${n}` })), now);
         const stuck = new Map(got.left.map(({ code, err }) => [code, `没挪动：${because(err)}`]));
-        since(library, use, now);
+        since(library, use, now, today);
         return { gone: got.gone, left: asked.map((x) => ({ ...x, why: x.why || stuck.get(`${number}-${x.n}`) })).filter((x) => x.why) };
     });
 }
@@ -494,13 +597,17 @@ export function comeBack(data, codes) {
         return { back, left: stuck.map((b) => ({ ...b, why: `没放回：${b.why}` })) };
     });
 }
-// Deleted for good, one by one as named, and only what has lain there long enough and nobody asks for
-export function deleteOut(data, codes, { now = Date.now() } = {}) {
+// what is about to be deleted, as it lies there: to be shown to the reader, with the day it was put there
+export const toDelete = (library, codes, now = Date.now()) => (named(library, codes), inRecycle(library, now).bins.filter((b) => codes.includes(b.code)));
+// Deleted for good, one by one as named, and only what has lain there long enough and nobody asks for. `today`: the day, as
+// the reader says it
+export function deleteOut(data, codes, { now = Date.now(), today } = {}) {
+    rightDay(today, now);
     return step(data, () => {
         const { library } = data;
         tidy(data);
         named(library, codes);
-        const use = inUse(data);
+        const use = inUse(data, { now });
         const { back, stuck } = takeUp(data, use); // whoever names one of them again has it back, and keeps it
         noStrangers(library, use);
         const asked = (list, why) => list.filter((b) => codes.includes(b.code)).map((b) => ({ ...b, why: why(b) }));
@@ -539,10 +646,11 @@ export function room(data) {
 const safe = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const day = (ms) => new Date(ms).toLocaleDateString('zh-CN', { month: 'long', day: 'numeric' });
 export const howLong = (x, { at, first }) => (x.kind === '总览快照' ? `${day(x.since)}存的` : x.since === first ? `从第一次查（${day(first)}）起就没人用，更早的没有记录` : `从${day(x.since)}起没人用，${Math.floor((at - x.since) / 864e5)} 天`);
-export const howSoon = (b, who = '用户') => (b.twice ? '后来又收进来过，这一份是多出来的' : `${day(b.at)}放进来的`) + (b.days ? `，再过 ${b.days} 天才能删` : `，放满 30 天了，${who}点头才删，删了找不回来`);
+export const howSoon = (b, who = '用户') => (b.twice ? '后来又收进来过，这一份是多出来的' : `${new Date(b.at).toLocaleDateString('zh-CN', { year: 'numeric', month: 'long', day: 'numeric' })}放进来的`) + (b.days ? `，再过 ${b.days} 天才能删` : `，放满 30 天了，${who}点头才删，删了找不回来`);
 // the folder it was taken from, as much of it as tells what it is
 export const whence = (x) => (x.from ? `来自 ${x.from.split('/').slice(-3, -1).join('/')}` : '');
 export const LAST = '原来的文件已经没有了，这是最后一份';
+export const stillIn = (x) => (x.old ? `${x.code ? '放进来那天，' : ''}只有${x.old} 还提到它` : ''); // `code`: in the recycle place, where nobody looks again what is still named
 export const total = (list) => gb(list.reduce((n, x) => n + x.bytes, 0));
 export const groups = (list) => {
     const by = {};
@@ -559,7 +667,7 @@ function pageOf(data, out) {
         const f = files.reverse().find((y) => /\.(png|jpe?g|webp|gif)$/i.test(y) && fs.existsSync(y));
         return f ? `<img src="${url(f)}" loading="lazy" alt="">` : `<span>${safe(x.kind)}</span>`;
     };
-    const card = (x) => `<li>${seen(x)}<b>${x.code ? `${x.code} ` : x.n ? `${x.n}. ` : ''}${safe(x.name)}</b><small>${gb(x.bytes)}，${safe(x.code ? howSoon(x, '你') : howLong(x, out))}</small>${x.from ? `<small>${safe(whence(x))}</small>` : ''}${x.left === false ? `<small class="only">${LAST}</small>` : ''}</li>`;
+    const card = (x) => `<li>${seen(x)}<b>${x.code ? `${x.code} ` : x.n ? `${x.n}. ` : ''}${safe(x.name)}</b><small>${gb(x.bytes)}，${safe(x.code ? howSoon(x, '你') : howLong(x, out))}</small>${x.from ? `<small>${safe(whence(x))}</small>` : ''}${x.old ? `<small>${safe(stillIn(x))}</small>` : ''}${x.left === false ? `<small class="only">${LAST}</small>` : ''}</li>`;
     const part = (title, about, list) => (list.length ? `<section><h2>${title}：${list.length} 样，${total(list)}</h2><p>${about}</p>${groups(list).map(([kind, l]) => `<h3>${safe(kind)} ${l.length} 样，${total(l)}</h3><ul>${l.map(card).join('')}</ul>`).join('')}</section>` : '');
     return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>没人用的素材 ${out.number}</title><style>
 :root{color-scheme:light dark}body{font:15px/1.6 system-ui,sans-serif;max-width:1200px;margin:0 auto;padding:24px}h1{font-size:24px}h2{font-size:19px;margin:32px 0 4px}h3{font-size:15px;margin:20px 0 8px}
@@ -567,6 +675,7 @@ ul{list-style:none;margin:0;padding:0;display:grid;gap:12px;grid-template-column
 img,video{width:100%;height:130px;object-fit:contain;background:#8882;border-radius:4px}li>span{display:grid;place-items:center;height:130px;background:#8882;border-radius:4px}small{opacity:.8}.only,.ask{color:#b45309;opacity:1}b{font-weight:600}</style></head><body>
 <h1>没人用的素材</h1><p>${safe(data.config.title)}，${new Date(out.at).toLocaleString('zh-CN')} 列的，清单号 ${out.number}。在卡片、版本、报告、批注里都没找到它们。</p>
 <p><b>列在这里的都还没动。</b>哪几个可以清，把编号一个一个告诉 agent（比如 1、4、7）。清了先放进回收处，30 天里随时能放回来；满 30 天，你再点一次头才真的删，真删了就找不回来。</p>
+${out.late ? `<p class="ask"><b>先说一件事：</b>${safe(out.late)}，下面写的日子和天数不一定对。</p>` : ''}
 ${out.odd.n ? `<p class="ask"><b>先说一件事：</b>${safe(strangers(out.odd, out.who))}。告诉 agent 一声，说清楚以前一样也不清。</p>` : ''}
 ${out.holds.length ? `<p>${safe(byHand(out, '你'))}。</p>` : ''}
 ${part('没人用满 7 天的', '总览快照是满 30 天的。', out.go)}${part('没人用，还不到日子的', '刚换下来的，过几天再看。', out.soon)}${part('留底的', '特意留下的，或者是以前收的、看不出是不是特意留的原件。', out.stay)}${part('回收处', '清过、还没真删的。要哪个，把它前面的回收编号告诉 agent，就放回原处。', out.bins)}

@@ -311,7 +311,8 @@ function lineBox(l, all) {
     const on = all.filter((p) => p.line === l.name);
     const loose = (boot.now.drafts || []).filter((g) => g.line === l.name && !on.some((p) => draftsOf(p).includes(g)));
     const known = figures();
-    const told = (name, text, key) => row(name, text ? [inline(text), l.guessed.includes(key) && h('small', null, '（从主管最近写的话里摘的）')] : h('span', { class: 'dim' }, '主管没写'));
+    const teller = l.teller ?? '主管'; // read before this was written down
+    const told = (name, text, key) => row(name, text ? [inline(text), l.guessed.includes(key) && h('small', null, `（从${teller}最近写的话里摘的）`)] : h('span', { class: 'dim' }, `${l.lead ? '主管' : teller || '还'}没写`));
     return h('section', { class: 'crewline', 'data-anchor': `现在/${l.name}` },
         h('div', { class: 'row' }, h('h2', null, l.name), h('span', { class: 'chip' }, headcount(on) || '现在没人在干活'), l.about && h('span', { class: 'dim' }, l.about), (l.cards || []).filter((n) => lineNames().includes(n)).map((n) => h('button', { onclick: () => ((picks.line = n), (picks.group = ''), go('assets')) }, `看${L().names.assets}：${n}`))),
         h('dl', { class: 'facts' }, told('卡在', l.stuck, 'stuck'), told('下一步', l.next, 'next')),
@@ -754,7 +755,7 @@ function pitches(c, data, a) {
     return chooser(c, 'pitches', c.pitches, a, (p) => [
         h('div', { class: 'row' }, h('p', { class: 'dim' }, p.when), p.options.filter((o) => isFilm(o.img)).length > 1 && h('button', { onclick: (e) => e.target.closest('main').querySelectorAll('.pitch video').forEach((v) => ((v.currentTime = 0), (v.muted = true), v.play())) }, '一起从头放')), h('div', { class: `grid big pitch${p.options.length === 3 ? ' n3' : ''}` }, p.options.map((o) => h('div', { class: `box${o.won ? ' won' : ''}`, 'data-anchor': `${c.name}/比稿/${p.name}/${o.name}` },
             moves(o.img) ? h('details', { class: 'clipbox', ontoggle: (e) => e.target.open && e.target.children.length < 2 && e.target.append(player([{ url: `/a/${o.img}`, name: o.name }])) }, h('summary', null, pic(o.still || o.img, o.name), h('span', null, '点开放动画'))) : isFilm(o.img) ? film(o.img) : h('figure', { class: 'stage' }, pic(o.img, o.name, true)),
-            h('div', { class: 'row' }, h('h3', null, o.name), o.won && h('span', { class: 'state ok' }, '选中')), h('dl', { class: 'facts' }, o.votes && fact('得分和票', o.votes), fact(o.votes ? '评语' : '一句话', o.reason || NONE), made(o)), verdicts(`${c.name}/比稿/${p.name}/${o.name}`, [], '稿')))),
+            h('div', { class: 'row' }, h('h3', null, o.name), p.options.some((x) => x.won) && h('span', { class: `state${o.won ? ' ok' : ''}` }, o.won ? '选中' : '没选中')), h('dl', { class: 'facts' }, o.votes && fact('得分和票', o.votes), fact(o.votes ? '评语' : '一句话', o.reason || NONE), made(o)), verdicts(`${c.name}/比稿/${p.name}/${o.name}`, [], '稿')))),
         h('div', { class: 'box', 'data-anchor': `${c.name}/比稿/${p.name}/结论` }, h('h4', null, '最后怎么定'), h('p', null, inline(p.decision || NONE)), docs(p.docs))
     ]);
 }
@@ -1403,7 +1404,7 @@ if (pendingSay) sessionStorage.removeItem('workbench-say');
 await open();
 soon();
 if (!route) await new Promise(() => {}); // on the way to another page
-if (ALONE) bring(boot.demos.find((d) => d.id === ALONE && d.kind === 'report'));
+if (ALONE) bring(boot.demos.find((d) => d.id === ALONE && d.kind === 'report') || (window.opener && theReports.find(ALONE)));
 const script = h('script', { src: '/annotate.js', 'data-annotate': '', 'data-source': 'workbench', 'data-once': '1', 'data-list': '我的批注', 'data-saved': '存下来了，还没有人看', 'data-title': boot.title });
 script.onload = () => {
     Object.assign(window.__annotate, { label: nameOfPlace, about, pick: pickLayer, extra, under: covered });

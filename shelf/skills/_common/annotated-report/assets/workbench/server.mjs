@@ -426,10 +426,16 @@ export function serve(dataDir) {
         if (demo && +demo[2] === port) {
             if (!read) return send(res, 405, '只能看', 'text/plain; charset=utf-8');
             const full = inside(path.join(data.library, 'demos', demo[1]), where.endsWith('/') ? where + 'index.html' : where);
-            const report = full && (openData(data.root).config.demos || []).find((d) => d.id === demo[1] && d.kind === 'report');
+            // The old address of a report leads on to it, also once its old page is taken off the settings or out of the
+            // library. What else lay beside that page is shown as long as it is there.
+            const demos = openData(data.root).config.demos || [];
+            const listed = demos.find((d) => d.id === demo[1]);
+            const played = listed || demos.some((d) => [d.from, d.panelFrom].includes(demo[1]));
+            const front = /^\/(index\.html)?$/.test(where) || (/(\/|\.html)$/.test(where) && !(full && fs.existsSync(full)));
+            const report = front && (listed?.kind === 'report' ? listed : !played && reportOf(demo[1]));
             if (report) return send(res, 200, `<!doctype html><meta charset="utf-8"><title>${report.id}</title><body style="font:16px/1.7 system-ui;padding:24px"><script>${piece('moved.js', { __PORT__: port, __ID__: report.id })}</script>`, TYPES['.html']);
             // a build with a debug panel opens with it folded, unless the panel is what was asked for: the setting names the button to press
-            const fold = full && /\.html$/.test(full) && url.searchParams.has('debug') && !url.searchParams.has('unfold') && (openData(data.root).config.demos || []).find((d) => d.id === demo[1])?.fold;
+            const fold = full && /\.html$/.test(full) && url.searchParams.has('debug') && !url.searchParams.has('unfold') && listed?.fold;
             if (fold && req.method === 'GET') return send(res, 200, fs.readFileSync(full, 'utf8') + `<script>{const t=setInterval(()=>{const b=document.querySelector(${JSON.stringify(fold).replace(/</g, '\\u003c')});if(b){clearInterval(t);b.click()}},100);setTimeout(()=>clearInterval(t),2e4)}</script>`, TYPES['.html']);
             return full ? file(req, res, full) : send(res, 404, '没有', 'text/plain; charset=utf-8');
         }

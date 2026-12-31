@@ -130,7 +130,10 @@ export function registers(data, problems, none = problems) {
 export const figuresOf = (lines) => lines.flatMap((l) => [l, ...l.past].flatMap((from) => from.tables.map(({ as, ...t }) => ({ ...t, name: as, about: '', file: from.file, past: from.round }))));
 // every row of 「做完的东西」, those put away with their period too
 export const rowsOf = (lines) => lines.flatMap((l) => [l, ...l.past].flatMap((from) => from.done));
-export const lineOf = (lines, place) => lines.find((l) => l.places.some((p) => place.startsWith(p)));
+// How much of a workspace's name somebody lays claim to. Where several do, the longest claim has it (「x-a」 before 「x」),
+// and the first of those that are equally long.
+const claim = (places, place) => Math.max(0, ...(places || []).filter((p) => place.startsWith(p)).map((p) => p.length));
+export const lineOf = (lines, place) => lines.reduce((best, l) => (claim(l.places, place) > claim(best?.places, place) ? l : best), undefined);
 
 // What people write about their work is read for two things: what they wait for, and what comes next. Words they put in
 // front themselves (「在等：」「下一步：」) win; without them, the first sentence that says it.
@@ -161,23 +164,24 @@ const latest = (p, what) => {
     return after(own?.text, PLAIN[what]) || after(chat?.text, OPENS[what]) || (own && sentence(own.text, what)) || '';
 };
 
-// Who is on which line. Puts line and lead on every person, and says of a line what its register leaves out.
+// Who is on which line. Puts line and lead on every person, and says of a line what its register leaves out. The lead is who
+// the register names, or who sent the others: being the only one there makes nobody the lead. What one alone on a line says
+// about it is taken all the same, and `teller` says whose words they are.
 export function seat(lines, people, shared = {}, gearOf = () => null) {
     for (const p of people) {
-        const common = (shared.places || []).some((s) => (p.place || '').startsWith(s));
-        const line = !common && p.place && lineOf(lines, p.place);
-        p.line = common ? shared.name : line ? line.name : '';
+        p.line = lineOf([shared, ...lines], p.place || '')?.name || '';
         p.waits = p.state === 'working' ? '' : latest(p, 'waits');
     }
     return lines.map((l) => {
         const own = people.filter((p) => p.line === l.name);
-        const lead = own.find((p) => l.lead && (p.doing || p.who).includes(l.lead)) || own.find((p) => own.some((q) => q !== p && q.boss && q.boss === p.title)) || (own.length === 1 ? own[0] : null);
+        const lead = own.find((p) => l.lead && [p.doing, p.who].some((n) => n?.includes(l.lead))) || own.find((p) => own.some((q) => q !== p && q.boss && q.boss === p.title));
+        const from = lead || (own.length === 1 ? own[0] : null);
         if (lead) {
             lead.lead = true;
             if (l.lead) lead.who = l.lead;
             lead.by ||= gearOf(lead.who);
         }
-        return { ...l, places: undefined, skip: undefined, tables: undefined, stuck: l.stuck || latest(lead, 'waits'), next: l.next || latest(lead, 'next'), guessed: [!l.stuck && 'stuck', !l.next && 'next'].filter(Boolean), figures: [...l.tables.map((t) => `track/${t.as}`), ...l.figures], past: l.past.map(({ round, at, done, tables }) => ({ round, at, done, figures: tables.map((t) => `track/${t.as}`) })) };
+        return { ...l, places: undefined, skip: undefined, tables: undefined, stuck: l.stuck || latest(from, 'waits'), next: l.next || latest(from, 'next'), guessed: [!l.stuck && 'stuck', !l.next && 'next'].filter(Boolean), teller: lead ? '主管' : from?.who || '', figures: [...l.tables.map((t) => `track/${t.as}`), ...l.figures], past: l.past.map(({ round, at, done, tables }) => ({ round, at, done, figures: tables.map((t) => `track/${t.as}`) })) };
     });
 }
 

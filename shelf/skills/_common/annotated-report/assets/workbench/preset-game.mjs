@@ -3,6 +3,7 @@
 // What each entry is for is said in presets.mjs.
 const SETTLED = '定稿了，还没进游戏';
 const IN = '终稿，在游戏里';
+const [CHOSEN, PASSED, AGAIN] = ['选中了', '没选中', '下一期重做'];
 export default {
     pages: ['overview', 'now', 'assets', 'rounds', 'report', 'play', 'makers'],
     names: { overview: '总览', now: '现在', assets: '资产', rounds: '迭代', report: '报告', play: '试玩', makers: '谁做的', notes: '我的批注' },
@@ -10,17 +11,20 @@ export default {
     slots: { concept: '概念', versions: '版本', model: '模型', layers: '图层', prompts: '提示词', motions: '动作', effects: '特效与粒子', pitches: '比稿', records: '记录' },
     approve: true,
     // ---- a card ----
-    states: [{ name: '在比稿' }, { name: '在画' }, { name: '在改' }, { name: SETTLED }, { name: IN }, { name: '你认可了' }],
-    byHand: ['在比稿', '在画', '在改', SETTLED],
+    states: [{ name: '在比稿' }, { name: '在画' }, { name: '在改' }, { name: SETTLED }, { name: IN }, { name: '你认可了' }, { name: CHOSEN, tone: 'ok' }, { name: PASSED }, { name: AGAIN }],
+    byHand: ['在比稿', CHOSEN, PASSED, '在画', '在改', SETTLED, AGAIN],
+    over: [PASSED, AGAIN],
     byHandWhy: '进没进游戏看 --game 写的文件，认可只有用户能点',
     tones: [['^(验过|终稿|你认可|定稿了，)', 'ok'], ['^(在|接进|自测|比稿)', 'live'], ['^没写清$', 'bad']],
-    final: '^(定稿|终稿|你认可)',
+    final: '^(定稿|终稿|你认可|没选中|下一期重做)',
     stateOf(card, { issues, there, approved }) {
         if (approved) return '你认可了';
+        if (this.over.includes(card.state)) return card.state;
         if (issues.some((k) => k.when === 'now')) return '在改';
         if (there) return IN;
         const pitch = card.pitches?.at(-1);
         if (pitch && !pitch.options?.some((o) => o.won)) return '在比稿';
+        if (pitch && card.state === '在比稿') return CHOSEN; // written while it was open, and it has been decided since
         if (this.byHand.includes(card.state)) return card.state;
         return there === false && pitch ? SETTLED : '在画';
     },

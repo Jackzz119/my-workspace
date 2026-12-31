@@ -290,7 +290,7 @@ export function unused(data, { now = Date.now() } = {}) {
             for (const blob of fs.readdirSync(path.join(reportsDir(data), id, 'files')).filter((f) => BLOB.test(f.replace(/\.\d+\.tmp$/, '')))) {
                 const key = `${id}/${blob}`;
                 if (used.has(key)) continue;
-                next[key] = since[key] ?? now;
+                next[key] = Math.min(since[key] ?? now, now); // no later than now: a clock that was ahead wrote that
                 out.push({ key, bytes: fs.statSync(blobPath(data, id, blob)).size, since: next[key] });
             }
         writeJson(log, next);
